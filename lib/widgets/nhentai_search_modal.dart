@@ -7,13 +7,16 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 
 class NhentaiSearchModal extends StatefulWidget {
-  const NhentaiSearchModal({super.key});
+  const NhentaiSearchModal({super.key, this.initialQuery, this.autoSearch = false});
 
-  static Future<void> show(BuildContext context) {
+  final String? initialQuery;
+  final bool autoSearch;
+
+  static Future<void> show(BuildContext context, {String? initialQuery, bool autoSearch = false}) {
     return showDialog<void>(
       context: context,
       barrierColor: const Color(0xB8000000),
-      builder: (_) => const NhentaiSearchModal(),
+      builder: (_) => NhentaiSearchModal(initialQuery: initialQuery, autoSearch: autoSearch),
     );
   }
 
@@ -57,7 +60,15 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadOwned());
+    final initial = widget.initialQuery;
+    if (initial != null && initial.isNotEmpty) {
+      _queryController.text = initial;
+    }
+    unawaited(_loadOwned().then((_) {
+      if (widget.autoSearch && widget.initialQuery != null && widget.initialQuery!.isNotEmpty && mounted) {
+        unawaited(_search());
+      }
+    }));
   }
 
   @override

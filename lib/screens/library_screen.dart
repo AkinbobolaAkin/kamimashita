@@ -2719,6 +2719,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         _reloadLibrary(query: '');
                       },
                       onSuggestionTap: _applySuggestion,
+                      onNhentaiSearch: _controller.text.isEmpty
+                          ? null
+                          : () {
+                              showDialog<void>(
+                                context: context,
+                                builder: (_) => NhentaiSearchModal(
+                                  initialQuery: _controller.text,
+                                  autoSearch: true,
+                                ),
+                              );
+                            },
                     );
 
                     return Stack(
@@ -3078,6 +3089,7 @@ class _LibraryMainContent extends StatelessWidget {
     required this.onSearchSubmitted,
     required this.onClearSearch,
     required this.onSuggestionTap,
+    this.onNhentaiSearch,
   });
 
   final TextEditingController controller;
@@ -3091,6 +3103,7 @@ class _LibraryMainContent extends StatelessWidget {
   final ValueChanged<String> onSearchSubmitted;
   final VoidCallback onClearSearch;
   final ValueChanged<_SearchSuggestion> onSuggestionTap;
+  final VoidCallback? onNhentaiSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -3105,6 +3118,7 @@ class _LibraryMainContent extends StatelessWidget {
             onTap: onSearchTap,
             onSubmitted: onSearchSubmitted,
             onClear: onClearSearch,
+            onNhentaiSearch: onNhentaiSearch,
           ),
           const SizedBox(height: 8),
           toolbar,
@@ -3132,6 +3146,7 @@ class _LibrarySearchField extends StatelessWidget {
     required this.onTap,
     required this.onSubmitted,
     required this.onClear,
+    this.onNhentaiSearch,
   });
 
   final TextEditingController controller;
@@ -3140,6 +3155,7 @@ class _LibrarySearchField extends StatelessWidget {
   final VoidCallback onTap;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
+  final VoidCallback? onNhentaiSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -3160,7 +3176,51 @@ class _LibrarySearchField extends StatelessWidget {
           ),
           suffixIcon: controller.text.isEmpty
               ? null
-              : IconButton(onPressed: onClear, icon: const Icon(Icons.close)),
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SearchBarDownloadButton(onPressed: onNhentaiSearch),
+                    IconButton(
+                      onPressed: onClear,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchBarDownloadButton extends StatefulWidget {
+  const _SearchBarDownloadButton({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  State<_SearchBarDownloadButton> createState() => _SearchBarDownloadButtonState();
+}
+
+class _SearchBarDownloadButtonState extends State<_SearchBarDownloadButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _hovered
+        ? const Color(0xFF49D7E8)
+        : const Color(0xFF49D7E8).withValues(alpha: 0.45);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 32,
+          height: 32,
+          child: Icon(Icons.download_outlined, size: 16, color: color),
         ),
       ),
     );
