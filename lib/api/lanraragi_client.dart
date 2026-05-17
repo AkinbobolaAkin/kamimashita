@@ -578,11 +578,14 @@ class LanraragiClient {
   }
 
   /// Fetches a single random archive from the LANraragi random search API.
-  Future<Archive?> getRandomArchive() async {
+  Future<Archive?> getRandomArchive({String? filter}) async {
     try {
       final resp = await _get(
         '/api/search/random',
-        queryParameters: {'count': 1},
+        queryParameters: {
+          'count': 1,
+          if (filter != null && filter.trim().isNotEmpty) 'filter': filter.trim(),
+        },
       );
       final rawItems = _unwrapList(resp);
       if (rawItems.isNotEmpty) {

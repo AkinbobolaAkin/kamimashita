@@ -1812,7 +1812,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       final pickedArchive = await LanraragiClient(
         settings.serverUrl,
         settings.apiKey,
-      ).getRandomArchive();
+      ).getRandomArchive(filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim());
 
       if (!mounted) {
         return;
@@ -2730,6 +2730,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                 ),
                               );
                             },
+                      onRandomPick: _activeQuery.trim().isEmpty ? null : _pickRandomArchive,
                     );
 
                     return Stack(
@@ -3090,6 +3091,7 @@ class _LibraryMainContent extends StatelessWidget {
     required this.onClearSearch,
     required this.onSuggestionTap,
     this.onNhentaiSearch,
+    this.onRandomPick,
   });
 
   final TextEditingController controller;
@@ -3104,6 +3106,7 @@ class _LibraryMainContent extends StatelessWidget {
   final VoidCallback onClearSearch;
   final ValueChanged<_SearchSuggestion> onSuggestionTap;
   final VoidCallback? onNhentaiSearch;
+  final VoidCallback? onRandomPick;
 
   @override
   Widget build(BuildContext context) {
@@ -3119,6 +3122,7 @@ class _LibraryMainContent extends StatelessWidget {
             onSubmitted: onSearchSubmitted,
             onClear: onClearSearch,
             onNhentaiSearch: onNhentaiSearch,
+            onRandomPick: onRandomPick,
           ),
           const SizedBox(height: 8),
           toolbar,
@@ -3147,6 +3151,7 @@ class _LibrarySearchField extends StatelessWidget {
     required this.onSubmitted,
     required this.onClear,
     this.onNhentaiSearch,
+    this.onRandomPick,
   });
 
   final TextEditingController controller;
@@ -3156,6 +3161,7 @@ class _LibrarySearchField extends StatelessWidget {
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
   final VoidCallback? onNhentaiSearch;
+  final VoidCallback? onRandomPick;
 
   @override
   Widget build(BuildContext context) {
@@ -3180,6 +3186,7 @@ class _LibrarySearchField extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _SearchBarDownloadButton(onPressed: onNhentaiSearch),
+                    _SearchBarRandomButton(onPressed: onRandomPick),
                     IconButton(
                       onPressed: onClear,
                       icon: const Icon(Icons.close),
@@ -3221,6 +3228,40 @@ class _SearchBarDownloadButtonState extends State<_SearchBarDownloadButton> {
           width: 32,
           height: 32,
           child: Icon(Icons.download_outlined, size: 16, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchBarRandomButton extends StatefulWidget {
+  const _SearchBarRandomButton({required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  State<_SearchBarRandomButton> createState() => _SearchBarRandomButtonState();
+}
+
+class _SearchBarRandomButtonState extends State<_SearchBarRandomButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _hovered
+        ? const Color(0xFF49D7E8)
+        : const Color(0xFF49D7E8).withValues(alpha: 0.45);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 32,
+          height: 32,
+          child: Icon(Icons.casino_outlined, size: 16, color: color),
         ),
       ),
     );
