@@ -184,6 +184,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         _hideCompleted;
   }
 
+  String _formatCount(int count) {
+    if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(count % 1000 == 0 ? 0 : 1)}k';
+    }
+    return count.toString();
+  }
+
   bool get _isAtDefaultLibraryState {
     return _activeQuery.isEmpty &&
         !_hasActiveLibraryFilters &&
@@ -1809,10 +1816,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      final pickedArchive = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getRandomArchive(filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim());
+      final pickedArchive =
+          await LanraragiClient(
+            settings.serverUrl,
+            settings.apiKey,
+          ).getRandomArchive(
+            filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim(),
+          );
 
       if (!mounted) {
         return;
@@ -2419,6 +2429,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 apply: () => setState(() => _hideCompleted = !_hideCompleted),
               ),
             ),
+            if (_filteredResultCount != null) ...[
+              const SizedBox(width: 16),
+              Text(
+                _formatCount(_filteredResultCount!),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: AppTheme.textMuted,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
             if (!_isAtDefaultLibraryState) ...[
               const SizedBox(width: 8),
               _ResetFiltersButton(onPressed: _resetLibraryFilters),
@@ -2730,7 +2750,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                 ),
                               );
                             },
-                      onRandomPick: _activeQuery.trim().isEmpty ? null : _pickRandomArchive,
+                      onRandomPick: _activeQuery.trim().isEmpty
+                          ? null
+                          : _pickRandomArchive,
                     );
 
                     return Stack(
@@ -3205,7 +3227,8 @@ class _SearchBarDownloadButton extends StatefulWidget {
   final VoidCallback? onPressed;
 
   @override
-  State<_SearchBarDownloadButton> createState() => _SearchBarDownloadButtonState();
+  State<_SearchBarDownloadButton> createState() =>
+      _SearchBarDownloadButtonState();
 }
 
 class _SearchBarDownloadButtonState extends State<_SearchBarDownloadButton> {
@@ -5264,7 +5287,11 @@ class _DownloaderLogsDialogState extends State<_DownloaderLogsDialog> {
                     ],
                   ),
                 ),
-                const Divider(height: 1, thickness: 0.5, color: AppTheme.border),
+                const Divider(
+                  height: 1,
+                  thickness: 0.5,
+                  color: AppTheme.border,
+                ),
                 Expanded(
                   child: !_isReachable
                       ? Center(
