@@ -306,6 +306,15 @@ func (m *Manager) galleryWorker(ctx context.Context) {
 }
 
 func (m *Manager) processGallery(ctx context.Context, galleryID string) {
+	// Check if job still exists after acquiring read lock
+	m.stateMu.RLock()
+	_, exists := m.jobs[galleryID]
+	m.stateMu.RUnlock()
+	if !exists {
+		m.unmarkScheduled(galleryID)
+		return
+	}
+
 	jobCtx, cancel := context.WithCancel(ctx)
 	startedAt := time.Now()
 	m.setActiveGallery(galleryID, cancel)
@@ -458,6 +467,12 @@ func (m *Manager) failGallery(galleryID, errorMsg string) {
 }
 
 func (m *Manager) cancelGallery(galleryID string) {
+	m.stateMu.RLock()
+	_, exists := m.jobs[galleryID]
+	m.stateMu.RUnlock()
+	if !exists {
+		return
+	}
 	title := m.jobTitle(galleryID)
 	m.updateJob(galleryID, func(job *models.Job) {
 		job.Status = models.StatusPending
@@ -511,4 +526,46 @@ func (m *Manager) unmarkScheduled(galleryID string) {
 	m.stateMu.Lock()
 	delete(m.scheduledIDs, galleryID)
 	m.stateMu.Unlock()
+}
+
+func (m *Manager) CancelJob(id string) bool {
+	m.stateMu.Lock()
+	_, exists := m.jobs[id]
+	if !exists {
+		m.stateMu.Unlock()
+		return false
+	}
+
+	// If actively downloading, call cancel func
+	if cancel, hasCancel := m.currentCancels[id]; hasCancel {
+		cancel()
+	}
+
+	// Delete from jobs and scheduledIDs
+	delete(m.jobs, id)
+	delete(m.scheduledIDs, id)
+	m.stateMu.Unlock()
+
+	return true
+}
+
+func (m *Manager) RetryJob(id string) bool {
+	m.stateMu.Lock()
+	job, exists := m.jobs[id]
+	if !exists || job.Status != models.StatusFailed {
+		m.stateMu.Unlock()
+		return false
+	}
+
+	// Reset status to pending, clear error, update timestamp
+	job.Status = models.StatusPending
+	job.Error = ""
+	job.UpdatedAt = time.Now()
+
+	// Add to scheduledIDs and push to jobCh
+	m.scheduledIDs[id] = struct{}{}
+	m.stateMu.Unlock()
+
+	m.jobCh <- id
+	return true
 }

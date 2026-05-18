@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AkinAkinbobola/kamimashita/kami-dl/internal/downloader"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -28,6 +29,11 @@ func NewRouter(handlers *Handlers) http.Handler {
 	r.Get("/status", handlers.Status)
 	r.Get("/progress", handlers.Progress)
 	r.Get("/logs", handlers.Logs)
+
+	// Mount downloader handler for individual job operations
+	dlHandler := downloader.NewHandler(handlers.manager)
+	dlHandler.Mount(r)
+
 	r.Options("/*", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
