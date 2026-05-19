@@ -39,7 +39,6 @@ dependencies:
   dio: any
   flutter_riverpod: any
   riverpod_annotation: any
-  go_router: any
   cached_network_image: any
   flutter_cache_manager: any
   window_manager: any
