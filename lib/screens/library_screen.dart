@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import '../api/lanraragi_client.dart';
@@ -98,6 +99,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   static const String _archiveRatingPrefix = 'rating:';
   static const int _libraryHistoryLimit = 20;
   static const double _downloadPanelWidth = 220;
+  static const String _kamiDlBaseUrl = 'http://localhost:8765';
   static const _downloadStatusPollInterval = Duration(seconds: 2);
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -107,7 +109,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   final ScrollController _scrollController = ScrollController();
   late final Dio _downloaderDio = Dio(
     BaseOptions(
-      baseUrl: 'http://127.0.0.1:8765',
+      baseUrl: _kamiDlBaseUrl,
       connectTimeout: const Duration(seconds: 2),
       receiveTimeout: const Duration(seconds: 2),
       sendTimeout: const Duration(seconds: 2),
@@ -167,7 +169,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   bool _isQueueSubmitting = false;
   bool _isStartActionInFlight = false;
   bool _isPauseActionInFlight = false;
-  bool _isClearFinishedActionInFlight = false;
+  bool _isClearFailedActionInFlight = false;
   bool _isLoadingDownloadStatus = false;
   bool _isDownloaderReachable = true;
   List<_DownloadQueueJob> _downloadJobs = const <_DownloadQueueJob>[];
@@ -507,19 +509,51 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  Future<void> _refreshDownloadStatus() async {
+  String get _kamiDlStatusUrl => '${_downloaderDio.options.baseUrl}/status';
+
+  Future<Response<Object>?> _fetchKamiDlStatus() async {
+    debugPrint('kami-dl health check: GET $_kamiDlStatusUrl');
     try {
-      final responses = await Future.wait<Object?>([
-        _downloaderDio.get<Object>('/jobs'),
-        _downloaderDio.get<Object>('/status'),
-      ]);
-      final jobsPayload = (responses[0] as Response<Object>).data;
-      final statusPayload = (responses[1] as Response<Object>).data;
+      final response = await _downloaderDio.get<Object>(
+        '/status',
+        options: Options(validateStatus: (status) => status != null),
+      );
+      final statusCode = response.statusCode ?? 0;
+      if (statusCode < 200 || statusCode >= 300) {
+        debugPrint('kami-dl health check failed: HTTP $statusCode');
+        return null;
+      }
+      return response;
+    } catch (error) {
+      debugPrint('kami-dl health check failed: $error');
+      return null;
+    }
+  }
+
+  Future<void> _refreshDownloadStatus() async {
+    final statusResponse = await _fetchKamiDlStatus();
+    if (statusResponse == null) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _downloadJobs = const <_DownloadQueueJob>[];
+        _downloadActiveProgress = null;
+        _isDownloaderReachable = false;
+        _isLoadingDownloadStatus = false;
+      });
+      return;
+    }
+
+    try {
+      final statusPayload = statusResponse.data;
+      final statusJson = _decodeJsonMap(statusPayload);
+      final jobsPayload = statusJson['jobs'];
       final jobs = _decodeJsonList(
         jobsPayload,
       ).map(_DownloadQueueJob.fromJson).toList(growable: false);
       final activeProgress = _DownloadActiveProgress.fromStatusJson(
-        _decodeJsonMap(statusPayload),
+        statusJson,
       );
       if (!mounted) {
         return;
@@ -632,13 +666,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
   }
 
-  Future<void> _clearFinishedDownloadJobs() async {
-    if (_isClearFinishedActionInFlight) {
+  Future<void> _clearFailedDownloadJobs() async {
+    if (_isClearFailedActionInFlight) {
       return;
     }
 
     setState(() {
-      _isClearFinishedActionInFlight = true;
+      _isClearFailedActionInFlight = true;
     });
 
     try {
@@ -654,8 +688,36 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     } finally {
       if (mounted) {
         setState(() {
-          _isClearFinishedActionInFlight = false;
+          _isClearFailedActionInFlight = false;
         });
+      }
+    }
+  }
+
+  Future<void> _cancelDownloadJob(String id) async {
+    try {
+      await _downloaderDio.delete<Object>('/jobs/$id');
+      await _refreshDownloadStatus();
+    } catch (error) {
+      if (mounted) {
+        _showStatusSnackBar(
+          error.toString().replaceFirst('DioException: ', ''),
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _retryDownloadJob(String id) async {
+    try {
+      await _downloaderDio.post<Object>('/jobs/$id/retry');
+      await _refreshDownloadStatus();
+    } catch (error) {
+      if (mounted) {
+        _showStatusSnackBar(
+          error.toString().replaceFirst('DioException: ', ''),
+          isError: true,
+        );
       }
     }
   }
@@ -2845,11 +2907,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         isReachable: _isDownloaderReachable,
                         isStarting: _isStartActionInFlight,
                         isPausing: _isPauseActionInFlight,
-                        isClearingFinished: _isClearFinishedActionInFlight,
+                        isClearingFailed: _isClearFailedActionInFlight,
                         onClose: _closeDownloadPanel,
                         onStart: _startDownloadQueue,
                         onPause: _pauseDownloadQueue,
-                        onClearFinished: _clearFinishedDownloadJobs,
+                        onClearFailed: _clearFailedDownloadJobs,
+                        onCancelJob: _cancelDownloadJob,
+                        onRetryJob: _retryDownloadJob,
                       ),
                     ),
                   ),
@@ -4674,11 +4738,13 @@ class _DownloadPanel extends StatefulWidget {
     required this.isReachable,
     required this.isStarting,
     required this.isPausing,
-    required this.isClearingFinished,
+    required this.isClearingFailed,
     required this.onClose,
     required this.onStart,
     required this.onPause,
-    required this.onClearFinished,
+    required this.onClearFailed,
+    required this.onCancelJob,
+    required this.onRetryJob,
   });
 
   final List<_DownloadQueueJob> jobs;
@@ -4687,329 +4753,239 @@ class _DownloadPanel extends StatefulWidget {
   final bool isReachable;
   final bool isStarting;
   final bool isPausing;
-  final bool isClearingFinished;
+  final bool isClearingFailed;
   final VoidCallback onClose;
   final VoidCallback onStart;
   final VoidCallback onPause;
-  final VoidCallback onClearFinished;
+  final VoidCallback onClearFailed;
+  final ValueChanged<String> onCancelJob;
+  final ValueChanged<String> onRetryJob;
 
   @override
   State<_DownloadPanel> createState() => _DownloadPanelState();
 }
 
 class _DownloadPanelState extends State<_DownloadPanel> {
-  bool _showAlreadyOwned = false;
+  static const _background = Color(0xFF1A1A1A);
+  static const _dark = Color(0xFF0F0F0F);
+  static const _cyan = Color(0xFF00E5FF);
+  static const _white = Color(0xFFFFFFFF);
+  static const _muted = Color(0xFF666666);
+  static const _failed = Color(0xFFFF5252);
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final activeProgress = widget.activeProgress;
     final jobs = widget.jobs
-        .map((job) => job.mergedWith(activeProgress))
+        .map((job) => job.mergedWith(widget.activeProgress))
         .toList(growable: false);
-    final alreadyOwnedJobs = jobs
-        .where((job) => job.isAlreadyOwned)
-        .toList(growable: false);
-    final visibleJobs = jobs
-        .where((job) => !job.isAlreadyOwned)
-        .toList(growable: false);
-    final hasClearableJobs = jobs.any((job) => job.isClearable);
+    final hasFailedJobs = jobs.any((job) => job.normalizedStatus == 'failed');
 
-    return Material(
-      color: AppTheme.surface,
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(right: BorderSide(color: AppTheme.border, width: 0.5)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black54,
-              blurRadius: 18,
-              offset: Offset(6, 0),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          top: false,
-          bottom: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 8, 10),
-                child: Row(
-                  children: [
-                    const Text(
-                      'Download',
-                      style: TextStyle(
-                        color: Color(0xFFE0E0E0),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const Spacer(),
-                    _DownloadPanelHeaderIconButton(
-                      icon: Icons.search,
-                      onPressed: () {
-                        showDialog<void>(
-                          context: context,
-                          builder: (_) => const NhentaiSearchModal(),
-                        );
-                      },
-                    ),
-                    if (hasClearableJobs) ...[
-                      const SizedBox(width: 10),
-                      _DownloadPanelHeaderTextButton(
-                        label: 'Clear',
-                        onPressed: widget.isClearingFinished
-                            ? null
-                            : widget.onClearFinished,
-                      ),
-                    ],
-                    const SizedBox(width: 10),
-                    _TopBarIconButton(
-                      icon: Icons.close,
-                      onPressed: widget.onClose,
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Container(
-                  color: const Color(0xFF141417),
-                  width: double.infinity,
-                  child: widget.isLoading
-                      ? const Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : !widget.isReachable
-                      ? Center(
-                          child: Text(
-                            'Downloader not running',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: AppTheme.textMuted,
-                            ),
-                          ),
-                        )
-                      : jobs.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No queued downloads',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: AppTheme.textMuted,
-                            ),
-                          ),
-                        )
-                      : _Scrollbarless(
-                          child: ListView(
-                            padding: EdgeInsets.zero,
-                            children: [
-                              for (final job in visibleJobs)
-                                _DownloadQueueJobTile(job: job),
-                              if (alreadyOwnedJobs.isNotEmpty)
-                                _AlreadyOwnedDownloadGroup(
-                                  jobs: alreadyOwnedJobs,
-                                  expanded: _showAlreadyOwned,
-                                  onToggle: () => setState(
-                                    () =>
-                                        _showAlreadyOwned = !_showAlreadyOwned,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: _DownloadPanelActionButton(
-                        label: widget.isStarting ? 'Starting...' : 'Start',
-                        onPressed: widget.isStarting ? null : widget.onStart,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: _DownloadPanelPlainActionButton(
-                        label: widget.isPausing ? 'Pausing...' : 'Pause',
-                        onPressed: widget.isPausing ? null : widget.onPause,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DownloadQueueJobTile extends StatelessWidget {
-  const _DownloadQueueJobTile({required this.job});
-
-  final _DownloadQueueJob job;
-
-  @override
-  Widget build(BuildContext context) {
-    const cyan = Color(0xFF00E5FF);
-    const mutedRed = Color(0xFF8A555C);
-    final isComplete = job.normalizedStatus == 'done';
-    final indicator = switch (job.normalizedStatus) {
-      'downloading' => const SizedBox(
-        width: 14,
-        height: 14,
-        child: CircularProgressIndicator(
-          strokeWidth: 1.5,
-          valueColor: AlwaysStoppedAnimation<Color>(cyan),
-        ),
-      ),
-      'done' => const Icon(Icons.check, size: 13, color: cyan),
-      'failed' => const Icon(Icons.close, size: 13, color: mutedRed),
-      _ => const SizedBox(width: 14, height: 14),
-    };
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          SizedBox(width: 14, height: 14, child: Center(child: indicator)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              job.displayTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isComplete
-                    ? const Color(0xFF666666)
-                    : const Color(0xFFCCCCCC),
-                fontSize: 12,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AlreadyOwnedDownloadGroup extends StatelessWidget {
-  const _AlreadyOwnedDownloadGroup({
-    required this.jobs,
-    required this.expanded,
-    required this.onToggle,
-  });
-
-  final List<_DownloadQueueJob> jobs;
-  final bool expanded;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: onToggle,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+    return ColoredBox(
+      color: _background,
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 8, 10),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Already owned · ${jobs.length}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppTheme.textMuted,
-                        fontWeight: FontWeight.w500,
-                      ),
+                  Text(
+                    'Download',
+                    style: GoogleFonts.inter(
+                      color: _white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
-                  Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    size: 15,
-                    color: AppTheme.textMuted,
+                  const Spacer(),
+                  _DownloadPanelIconButton(
+                    icon: Icons.search,
+                    onPressed: () {
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => const NhentaiSearchModal(),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _DownloadPanelIconButton(
+                    icon: Icons.close,
+                    onPressed: widget.onClose,
                   ),
                 ],
               ),
             ),
+            Expanded(child: _buildJobList(jobs)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Column(
+                children: [
+                  if (hasFailedJobs) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: _DownloadPanelTextAction(
+                        label: 'Clear failed',
+                        onPressed: widget.isClearingFailed
+                            ? null
+                            : widget.onClearFailed,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: _DownloadPanelButton(
+                      label: widget.isStarting ? 'Starting...' : 'Start',
+                      backgroundColor: _cyan,
+                      textColor: _dark,
+                      onPressed: widget.isStarting ? null : widget.onStart,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: _DownloadPanelButton(
+                      label: widget.isPausing ? 'Pausing...' : 'Pause',
+                      backgroundColor: _background,
+                      textColor: _muted,
+                      onPressed: widget.isPausing ? null : widget.onPause,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildJobList(List<_DownloadQueueJob> jobs) {
+    if (widget.isLoading) {
+      return const Center(
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: _cyan,
+            backgroundColor: _dark,
           ),
         ),
-        if (expanded) ...[
-          const SizedBox(height: 8),
-          for (final job in jobs) _DownloadQueueJobTile(job: job),
-        ],
-      ],
+      );
+    }
+
+    if (!widget.isReachable) {
+      return Center(
+        child: Text(
+          'Downloader not running',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.inter(color: _muted, fontSize: 12),
+        ),
+      );
+    }
+
+    if (jobs.isEmpty) {
+      return Center(
+        child: Text(
+          'No queued downloads',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.inter(color: _muted, fontSize: 12),
+        ),
+      );
+    }
+
+    return _Scrollbarless(
+      child: ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: jobs.length,
+        itemBuilder: (context, index) {
+          final job = jobs[index];
+          return _DownloadQueueJobRow(
+            job: job,
+            onCancel: () => widget.onCancelJob(job.id),
+            onRetry: () => widget.onRetryJob(job.id),
+          );
+        },
+      ),
     );
   }
 }
 
-class _DownloadPanelHeaderTextButton extends StatefulWidget {
-  const _DownloadPanelHeaderTextButton({
-    required this.label,
-    required this.onPressed,
+class _DownloadQueueJobRow extends StatelessWidget {
+  const _DownloadQueueJobRow({
+    required this.job,
+    required this.onCancel,
+    required this.onRetry,
   });
 
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_DownloadPanelHeaderTextButton> createState() =>
-      _DownloadPanelHeaderTextButtonState();
-}
-
-class _DownloadPanelHeaderTextButtonState
-    extends State<_DownloadPanelHeaderTextButton> {
-  bool _hovered = false;
+  final _DownloadQueueJob job;
+  final VoidCallback onCancel;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final isEnabled = widget.onPressed != null;
-    final color = !isEnabled
-        ? const Color(0xFF888888).withValues(alpha: 0.45)
-        : (_hovered ? const Color(0xFFE0E0E0) : const Color(0xFF888888));
+    final statusColor = switch (job.normalizedStatus) {
+      'downloading' => _DownloadPanelState._cyan,
+      'failed' => _DownloadPanelState._failed,
+      _ => _DownloadPanelState._muted,
+    };
+    final showCancel = job.normalizedStatus == 'pending' ||
+        job.normalizedStatus == 'downloading';
+    final showRetry = job.normalizedStatus == 'failed';
 
-    return MouseRegion(
-      cursor: isEnabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
+    return SizedBox(
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: statusColor,
+                shape: BoxShape.circle,
+              ),
+              child: const SizedBox(width: 8, height: 8),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                job.displayTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(
+                  color: _DownloadPanelState._white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (showCancel)
+              _DownloadPanelHoverIconButton(
+                icon: Icons.close,
+                onPressed: onCancel,
+              )
+            else if (showRetry)
+              _DownloadPanelHoverIconButton(
+                icon: Icons.refresh,
+                onPressed: onRetry,
+              )
+            else
+              const SizedBox(width: 20, height: 20),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DownloadPanelHeaderIconButton extends StatefulWidget {
-  const _DownloadPanelHeaderIconButton({
+class _DownloadPanelIconButton extends StatelessWidget {
+  const _DownloadPanelIconButton({
     required this.icon,
     required this.onPressed,
   });
@@ -5018,12 +4994,42 @@ class _DownloadPanelHeaderIconButton extends StatefulWidget {
   final VoidCallback onPressed;
 
   @override
-  State<_DownloadPanelHeaderIconButton> createState() =>
-      _DownloadPanelHeaderIconButtonState();
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: Icon(
+            icon,
+            size: 16,
+            color: _DownloadPanelState._muted,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _DownloadPanelHeaderIconButtonState
-    extends State<_DownloadPanelHeaderIconButton> {
+class _DownloadPanelHoverIconButton extends StatefulWidget {
+  const _DownloadPanelHoverIconButton({
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  State<_DownloadPanelHoverIconButton> createState() =>
+      _DownloadPanelHoverIconButtonState();
+}
+
+class _DownloadPanelHoverIconButtonState
+    extends State<_DownloadPanelHoverIconButton> {
   bool _hovered = false;
 
   @override
@@ -5036,12 +5042,14 @@ class _DownloadPanelHeaderIconButtonState
         onTap: widget.onPressed,
         behavior: HitTestBehavior.opaque,
         child: SizedBox(
-          width: 18,
-          height: 24,
+          width: 20,
+          height: 20,
           child: Icon(
             widget.icon,
             size: 16,
-            color: _hovered ? Colors.white : AppTheme.textMuted,
+            color: _hovered
+                ? _DownloadPanelState._white
+                : _DownloadPanelState._muted,
           ),
         ),
       ),
@@ -5049,8 +5057,8 @@ class _DownloadPanelHeaderIconButtonState
   }
 }
 
-class _DownloadPanelPlainActionButton extends StatefulWidget {
-  const _DownloadPanelPlainActionButton({
+class _DownloadPanelTextAction extends StatelessWidget {
+  const _DownloadPanelTextAction({
     required this.label,
     required this.onPressed,
   });
@@ -5059,38 +5067,23 @@ class _DownloadPanelPlainActionButton extends StatefulWidget {
   final VoidCallback? onPressed;
 
   @override
-  State<_DownloadPanelPlainActionButton> createState() =>
-      _DownloadPanelPlainActionButtonState();
-}
-
-class _DownloadPanelPlainActionButtonState
-    extends State<_DownloadPanelPlainActionButton> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final isEnabled = widget.onPressed != null;
-    final color = !isEnabled
-        ? AppTheme.textMuted.withValues(alpha: 0.45)
-        : (_hovered ? AppTheme.textPrimary : AppTheme.textMuted);
-
     return MouseRegion(
-      cursor: isEnabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      cursor: onPressed == null
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
       child: GestureDetector(
-        onTap: widget.onPressed,
+        onTap: onPressed,
         behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          height: 38,
-          child: Align(
-            alignment: Alignment.center,
-            child: Text(
-              widget.label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.w700,
-              ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              color: _DownloadPanelState._muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w400,
             ),
           ),
         ),
@@ -5099,34 +5092,41 @@ class _DownloadPanelPlainActionButtonState
   }
 }
 
-class _DownloadPanelActionButton extends StatelessWidget {
-  const _DownloadPanelActionButton({
+class _DownloadPanelButton extends StatelessWidget {
+  const _DownloadPanelButton({
     required this.label,
+    required this.backgroundColor,
+    required this.textColor,
     required this.onPressed,
   });
 
   final String label;
+  final Color backgroundColor;
+  final Color textColor;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: onPressed == null
-          ? const Color(0xFF2C6670)
-          : const Color(0xFF49D7E8),
-      child: InkWell(
+    return MouseRegion(
+      cursor: onPressed == null
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
+      child: GestureDetector(
         onTap: onPressed,
-        mouseCursor: onPressed == null
-            ? SystemMouseCursors.basic
-            : SystemMouseCursors.click,
-        child: Container(
-          height: 38,
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
+        behavior: HitTestBehavior.opaque,
+        child: ColoredBox(
+          color: backgroundColor,
+          child: SizedBox(
+            height: 36,
+            child: Center(
+              child: Text(
+                label,
+                style: GoogleFonts.inter(
+                  color: textColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
             ),
           ),
         ),
