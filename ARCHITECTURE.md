@@ -93,18 +93,21 @@ The app starts in `lib/main.dart`.
 
 ### `main()`
 
-`main()` does four things:
+`main()` does five things:
 
 1. calls `WidgetsFlutterBinding.ensureInitialized()`
 2. if the app is running on desktop, initializes `window_manager`
 3. sets a minimum desktop window size of `800 x 600`
-4. runs the app inside a Riverpod `ProviderScope`
+4. once the desktop window is ready, starts `kami-dl.exe` if it is configured and not already listening on port `8765`
+5. runs the app inside a Riverpod `ProviderScope`
 
 Desktop startup also configures:
 
 - hidden title bar styling
 - custom background color from `AppTheme.background`
 - `show()` and `focus()` once the window is ready
+
+`_startKamaDlIfConfigured()` checks whether localhost port `8765` is already in use. If not, it waits for `SettingsModel` to finish loading, requires a non-empty content folder path, looks for `kami-dl.exe` next to the app executable, and starts it detached with `--output <contentFolderPath>`. If an nhentai API key is saved, it also passes `--api-key <nhentaiApiKey>`.
 
 ### `MyApp`
 
@@ -135,6 +138,8 @@ It holds:
 
 - `serverUrl`: LANraragi base URL
 - `apiKey`: raw or encoded API key as last saved
+- `contentFolderPath`: local output folder used by `kami-dl`
+- `nhentaiApiKey`: optional API key passed to `kami-dl`
 - `cropThumbnails`: persisted but currently not used by the UI rendering path
 - `readerFitMode`: saved fit mode string such as `contain` or `fitWidth`
 - `readerContinuousScroll`: whether the reader uses scroll mode instead of page mode
@@ -401,6 +406,35 @@ If the file listing request fails but a page count is known, it still falls back
 
 This makes page loading more robust across LANraragi instances.
 
+### kami-dl API
+
+The app also talks to the local `kami-dl` process from `LibraryScreen`, using a separate `Dio` instance pointed at:
+
+`http://localhost:8765`
+
+This is separate from the user-configured LANraragi server URL.
+
+Endpoints used by the download panel:
+
+- `POST /queue` -> queue one or more gallery IDs
+- `POST /start` -> start pending jobs
+- `POST /pause` -> pause active downloads and return queued work to pending
+- `GET /status` -> health check and full status snapshot
+- `GET /logs` -> downloader logs dialog
+- `DELETE /jobs` -> clear failed jobs
+- `DELETE /jobs/{id}` -> cancel a pending or downloading job
+- `POST /jobs/{id}/retry` -> retry a failed job
+
+`GET /status` is the connection check used by the download panel. `LibraryScreen` prints the exact health-check URL to the debug console, treats a non-2xx response as unreachable, catches request exceptions, and sets `_isDownloaderReachable` to `false` when the status request fails. That is what makes the panel show “Downloader not running.”
+
+`lanraragi_client.dart` also currently contains three small kami-dl methods:
+
+- `cancelJob(String id)` -> `DELETE /jobs/{id}`
+- `retryJob(String id)` -> `POST /jobs/{id}/retry`
+- `clearFailed()` -> `DELETE /jobs`
+
+These are not LANraragi API methods, even though they live in `LanraragiClient`.
+
 ## 6. Models
 
 ### `Archive` in `lib/models/archive.dart`
@@ -516,6 +550,7 @@ It shows:
 - the sort and filter toolbar
 - the archive grid
 - the archive details drawer when an item is selected
+- a left-side download panel overlay when the download control is active
 
 It reads shared state from:
 
@@ -535,6 +570,10 @@ It also keeps a large amount of local UI state, including:
 - category caches
 - On Deck message state
 - random pick state
+- download panel open state
+- download queue submission and action-in-flight flags
+- downloader reachability and loading flags
+- current download jobs and active progress
 
 Key behaviors:
 
@@ -604,6 +643,36 @@ Clicking a tag rewrites the search query to that exact tag and reloads the libra
 The sidebar shows recent in-progress entries.
 
 It tries server-backed On Deck first by asking LANraragi for last-read, incomplete archives. If the app has switched to local fallback mode, it instead shows locally saved `OnDeckEntry` objects.
+
+#### Download panel
+
+The download panel is a `220px` wide left-side overlay owned by `LibraryScreen`.
+
+It uses a local `Dio` client with `http://localhost:8765` as the kami-dl base URL. Opening the panel starts polling every two seconds.
+
+The connection check is `GET /status`. The panel logs the exact health-check URL, uses the status response as the source of the job list and active progress, and shows “Downloader not running” when the status request fails, returns a non-2xx response, or cannot be decoded into the expected status shape.
+
+The panel keeps local state for:
+
+- `_isDownloadPanelOpen`
+- `_isQueueSubmitting`
+- `_isStartActionInFlight`
+- `_isPauseActionInFlight`
+- `_isClearFailedActionInFlight`
+- `_isLoadingDownloadStatus`
+- `_isDownloaderReachable`
+- `_downloadJobs`
+- `_downloadActiveProgress`
+
+The panel callbacks are:
+
+- `_startDownloadQueue()` -> `POST /start`
+- `_pauseDownloadQueue()` -> `POST /pause`
+- `_clearFailedDownloadJobs()` -> `DELETE /jobs`
+- `_cancelDownloadJob(String id)` -> `DELETE /jobs/{id}`
+- `_retryDownloadJob(String id)` -> `POST /jobs/{id}/retry`
+
+The panel header shows “Download” with search and close icons. The job list shows status dots, titles, and per-job cancel or retry actions. The bottom section shows “Clear failed” only when failed jobs exist, plus Start and Pause actions.
 
 #### Random pick
 
@@ -1017,6 +1086,8 @@ In `SettingsStorageService`:
 
 - `SharedPreferences`
   - server URL
+  - local content folder path
+  - nhentai API key
   - thumbnail crop flag
   - reader fit mode
   - continuous scroll preference
@@ -1041,6 +1112,16 @@ There is also a migration path that moves a legacy API key out of shared prefere
 
 - edited in `SettingsScreen`
 - used to build bearer auth headers for every authenticated request
+
+#### Content folder path
+
+- edited in `SettingsScreen`
+- used by `main.dart` when starting `kami-dl.exe`
+
+#### nhentai API key
+
+- edited in `SettingsScreen`
+- passed to `kami-dl.exe` when the local downloader is started
 
 #### `readerFitMode`
 
@@ -1089,9 +1170,10 @@ So this is best thought of as dormant state, not an active feature.
 
 If you need to change a part of the app, the fastest way to find the right file is usually:
 
-- library browsing, filters, categories, details drawer, On Deck, random pick -> `lib/screens/library_screen.dart`
+- library browsing, filters, categories, details drawer, On Deck, random pick, download panel -> `lib/screens/library_screen.dart`
 - reader controls, paging, zoom, fullscreen, progress sync -> `lib/screens/reader_screen.dart`
 - LANraragi endpoints or auth behavior -> `lib/api/lanraragi_client.dart`
+- local downloader endpoints and queue behavior -> `kami-dl/internal/api/` and `kami-dl/internal/downloader/`
 - archive data shape -> `lib/models/archive.dart`
 - persisted settings and local fallback data -> `lib/providers/settings_provider.dart` and `lib/services/settings_storage_service.dart`
 - app startup and desktop window behavior -> `lib/main.dart`
