@@ -114,7 +114,7 @@ Desktop startup also configures:
 `MyApp` is a small `StatelessWidget` that builds a `MaterialApp` with:
 
 - title from `AppStrings.appTitle`
-- theme from `AppTheme.crimsonInk`
+- theme from `AppTheme.theme`
 - `LibraryScreen` as `home`
 - debug banner disabled
 
@@ -1048,7 +1048,7 @@ They are mostly view-only wrappers around the screen’s local state and callbac
 
 ### Theme
 
-`lib/widgets/theme.dart` defines `AppTheme.crimsonInk`, the app’s global theme.
+`lib/widgets/theme.dart` defines `AppTheme.theme`, the app’s global theme.
 
 Despite the name, the accent color is currently a bright cyan.
 

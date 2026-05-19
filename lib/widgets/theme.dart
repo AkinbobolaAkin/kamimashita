@@ -15,7 +15,7 @@ class AppTheme {
   static const textSecondary = Color(0xFFAAAAAA);
   static const textMuted = Color(0xFFAAAAAA);
 
-  static ThemeData get crimsonInk {
+  static ThemeData get theme {
     final baseText = GoogleFonts.interTextTheme(ThemeData.dark().textTheme);
     final clickableMouseCursor = WidgetStateProperty.resolveWith<MouseCursor>((
       states,

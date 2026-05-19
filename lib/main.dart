@@ -141,7 +141,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: AppStrings.appTitle,
-      theme: AppTheme.crimsonInk,
+      theme: AppTheme.theme,
       home: const LibraryScreen(),
       debugShowCheckedModeBanner: false,
     );
