@@ -72,9 +72,6 @@ class SettingsModel extends Notifier<SettingsModel> {
   /// Current nhentai API key for local downloads.
   String nhentaiApiKey = '';
 
-  /// Whether thumbnails should be cropped in the grid.
-  bool cropThumbnails = false;
-
   /// Persisted selected library category ID.
   String librarySelectedCategoryId = '';
 
@@ -135,7 +132,6 @@ class SettingsModel extends Notifier<SettingsModel> {
       apiKey = data.apiKey;
       contentFolderPath = data.contentFolderPath;
       nhentaiApiKey = data.nhentaiApiKey;
-      cropThumbnails = data.cropThumbnails;
       librarySelectedCategoryId = data.librarySelectedCategoryId;
       librarySortId = data.librarySortId;
       librarySortOrder = data.librarySortOrder;
@@ -162,7 +158,6 @@ class SettingsModel extends Notifier<SettingsModel> {
     String? apiKey,
     String? contentFolderPath,
     String? nhentaiApiKey,
-    bool? cropThumbnails,
   }) async {
     if (serverUrl != null) {
       this.serverUrl = serverUrl.trim().replaceAll(RegExp(r',[\s]*$'), '');
@@ -176,17 +171,12 @@ class SettingsModel extends Notifier<SettingsModel> {
     if (nhentaiApiKey != null) {
       this.nhentaiApiKey = nhentaiApiKey.trim();
     }
-    if (cropThumbnails != null) {
-      this.cropThumbnails = cropThumbnails;
-    }
-
     notifyListeners();
     await SettingsStorageService.instance.saveConnection(
       serverUrl: this.serverUrl,
       apiKey: this.apiKey,
       contentFolderPath: this.contentFolderPath,
       nhentaiApiKey: this.nhentaiApiKey,
-      cropThumbnails: this.cropThumbnails,
     );
   }
 
@@ -379,7 +369,6 @@ class SettingsModel extends Notifier<SettingsModel> {
     apiKey = '';
     contentFolderPath = '';
     nhentaiApiKey = '';
-    cropThumbnails = false;
     librarySelectedCategoryId = '';
     librarySortId = 'title';
     librarySortOrder = 'asc';

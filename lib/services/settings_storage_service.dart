@@ -13,7 +13,6 @@ class StoredSettingsData {
     required this.apiKey,
     required this.contentFolderPath,
     required this.nhentaiApiKey,
-    required this.cropThumbnails,
     required this.librarySelectedCategoryId,
     required this.librarySortId,
     required this.librarySortOrder,
@@ -41,9 +40,6 @@ class StoredSettingsData {
 
   /// Persisted nhentai API key loaded from shared preferences.
   final String nhentaiApiKey;
-
-  /// Whether thumbnails should be cropped in grids.
-  final bool cropThumbnails;
 
   /// Persisted selected library category ID.
   final String librarySelectedCategoryId;
@@ -101,7 +97,6 @@ class SettingsStorageService {
   static const _secureApiKeyKey = 'secure_api_key';
   static const _contentFolderPathKey = 'contentFolderPath';
   static const _nhentaiApiKeyKey = 'nhentaiApiKey';
-  static const _cropThumbnailsKey = 'prefs_crop_thumbnails';
   static const _librarySelectedCategoryIdKey =
       'prefs_library_selected_category_id';
   static const _librarySortIdKey = 'prefs_library_sort_id';
@@ -137,7 +132,6 @@ class SettingsStorageService {
           (sharedPreferences.getString(_contentFolderPathKey) ?? '').trim(),
       nhentaiApiKey:
           (sharedPreferences.getString(_nhentaiApiKeyKey) ?? '').trim(),
-      cropThumbnails: sharedPreferences.getBool(_cropThumbnailsKey) ?? false,
       librarySelectedCategoryId:
           (sharedPreferences.getString(_librarySelectedCategoryIdKey) ?? '')
               .trim(),
@@ -177,14 +171,12 @@ class SettingsStorageService {
     required String apiKey,
     required String contentFolderPath,
     required String nhentaiApiKey,
-    required bool cropThumbnails,
   }) async {
     final sharedPreferences = await SharedPreferences.getInstance();
     await sharedPreferences.setString(
       _serverUrlKey,
       _normalizeServerUrl(serverUrl),
     );
-    await sharedPreferences.setBool(_cropThumbnailsKey, cropThumbnails);
     await sharedPreferences.setString(
       _contentFolderPathKey,
       contentFolderPath.trim(),
@@ -278,7 +270,6 @@ class SettingsStorageService {
       sharedPreferences.remove(_legacyApiKeyKey),
       sharedPreferences.remove(_contentFolderPathKey),
       sharedPreferences.remove(_nhentaiApiKeyKey),
-      sharedPreferences.remove(_cropThumbnailsKey),
       sharedPreferences.remove(_librarySelectedCategoryIdKey),
       sharedPreferences.remove(_librarySortIdKey),
       sharedPreferences.remove(_librarySortOrderKey),
