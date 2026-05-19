@@ -9,6 +9,7 @@ import '../api/kami_dl_client.dart';
 import '../api/lanraragi_client.dart';
 import '../models/archive.dart';
 import '../models/library_sort_option.dart';
+import '../providers/client_provider.dart';
 import '../providers/library_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_strings.dart';
@@ -516,10 +517,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final client = LanraragiClient(
-      SettingsModel.instance.serverUrl,
-      SettingsModel.instance.apiKey,
-    );
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
 
     int? remoteArchiveCount;
     try {
@@ -558,6 +559,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     final currentlyLoadedItemCount = _items.length;
     setState(() {
       _isBackgroundLibraryRefreshActive = true;
@@ -565,8 +571,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         _isRefreshRevalidating = true;
       }
     });
-
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
 
     try {
       final snapshot = await _fetchLibrarySnapshot(
@@ -820,11 +824,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _selectedArchiveCategoryMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveRating = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).updateArchiveMetadata(archive.id, tags: nextTagString);
+      await client.updateArchiveMetadata(archive.id, tags: nextTagString);
       if (!mounted || _selectedArchive?.id != archive.id) {
         return;
       }
@@ -911,7 +920,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       });
     }
 
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      if (fromReload) {
+        setState(() {
+          _isInitialLoading = false;
+          _hasMore = false;
+        });
+      } else {
+        setState(() {
+          _isLoadingMore = false;
+        });
+      }
+      return;
+    }
     try {
       final page = await client.fetchArchivePage(
         filter: _activeQuery,
@@ -992,7 +1014,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
 
     _isLoadingCategories = true;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      _isLoadingCategories = false;
+      return;
+    }
     try {
       final categories = await client.getCategories();
       if (!mounted) {
@@ -1084,7 +1110,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     final archiveId = archive.id;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isDeletingSelectedArchive = false;
+      });
+      return;
+    }
 
     try {
       await client.deleteArchive(archiveId);
@@ -1163,8 +1195,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.createCategory(
         name: result.name,
         search: result.search,
@@ -1218,8 +1254,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.updateCategory(
         categoryId: category.id,
         name: result.name,
@@ -1254,8 +1294,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.deleteCategory(category.id);
       if (!mounted) {
         return;
@@ -1290,11 +1334,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isLoadingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      final categories = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getArchiveCategories(archiveId);
+      final categories = await client.getArchiveCategories(archiveId);
       if (!mounted || _selectedArchive?.id != archiveId) {
         return;
       }
@@ -1349,11 +1398,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     libraryState.clearItems();
     libraryState.clearOnDeckEntries();
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).addArchiveToCategory(categoryId, archive.id);
+      await client.addArchiveToCategory(categoryId, archive.id);
       await _loadSelectedArchiveCategories(archive.id);
       if (mounted) {
         ref.invalidate(libraryProvider);
@@ -1396,11 +1450,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _selectedArchiveCategoryMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).removeArchiveFromCategory(categoryId, archive.id);
+      await client.removeArchiveFromCategory(categoryId, archive.id);
       await _loadSelectedArchiveCategories(archive.id);
       if (mounted) {
         ref.invalidate(libraryProvider);
@@ -1479,13 +1538,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
       final archive =
           _findLoadedArchive(entry.archiveId) ??
-          await LanraragiClient(
-            settings.serverUrl,
-            settings.apiKey,
-          ).getArchive(entry.archiveId);
+          await client.getArchive(entry.archiveId);
       if (!mounted) {
         return;
       }
@@ -1540,6 +1601,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     setState(() {
       _isLoadingOnDeck = true;
       _onDeckMessage = null;
@@ -1547,10 +1613,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      final archives = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getOnDeckArchives();
+      final archives = await client.getOnDeckArchives();
       if (!mounted) {
         return;
       }
@@ -1614,14 +1677,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _randomPickMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isPickingRandom = false;
+      });
+      return;
+    }
+
     try {
-      final pickedArchive =
-          await LanraragiClient(
-            settings.serverUrl,
-            settings.apiKey,
-          ).getRandomArchive(
-            filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim(),
-          );
+      final pickedArchive = await client.getRandomArchive(
+        filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim(),
+      );
 
       if (!mounted) {
         return;
@@ -1675,7 +1742,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
 
     _isLoadingTagStats = true;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      _isLoadingTagStats = false;
+      return;
+    }
     try {
       final stats = await client.getTagStats();
       if (!mounted) {
