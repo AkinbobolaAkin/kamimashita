@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
+import '../api/kami_dl_client.dart';
 import '../api/lanraragi_client.dart';
 import '../models/archive.dart';
 import '../models/library_sort_option.dart';
@@ -99,7 +99,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   static const String _archiveRatingPrefix = 'rating:';
   static const int _libraryHistoryLimit = 20;
   static const double _downloadPanelWidth = 220;
-  static const String _kamiDlBaseUrl = 'http://localhost:8765';
   static const _downloadStatusPollInterval = Duration(seconds: 2);
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -107,15 +106,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   final _downloadInputController = TextEditingController();
   final _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
-  late final Dio _downloaderDio = Dio(
-    BaseOptions(
-      baseUrl: _kamiDlBaseUrl,
-      connectTimeout: const Duration(seconds: 2),
-      receiveTimeout: const Duration(seconds: 2),
-      sendTimeout: const Duration(seconds: 2),
-      headers: const {'Content-Type': 'application/json'},
-    ),
-  );
+  final KamiDlClient _kamiDlClient = KamiDlClient();
   late final ProviderSubscription<Object> _libraryRefreshSubscription;
   Timer? _focusRevalidateTimer;
   Timer? _downloadStatusTimer;
@@ -509,21 +500,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  String get _kamiDlStatusUrl => '${_downloaderDio.options.baseUrl}/status';
-
-  Future<Response<Object>?> _fetchKamiDlStatus() async {
-    debugPrint('kami-dl health check: GET $_kamiDlStatusUrl');
+  Future<Map<String, dynamic>?> _fetchKamiDlStatus() async {
+    debugPrint('kami-dl health check: GET ${_kamiDlClient.statusUrl}');
     try {
-      final response = await _downloaderDio.get<Object>(
-        '/status',
-        options: Options(validateStatus: (status) => status != null),
-      );
-      final statusCode = response.statusCode ?? 0;
-      if (statusCode < 200 || statusCode >= 300) {
-        debugPrint('kami-dl health check failed: HTTP $statusCode');
+      final status = await _kamiDlClient.getStatus();
+      if (status == null) {
+        debugPrint('kami-dl health check failed');
         return null;
       }
-      return response;
+      return status;
     } catch (error) {
       debugPrint('kami-dl health check failed: $error');
       return null;
@@ -546,14 +531,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
 
     try {
-      final statusPayload = statusResponse.data;
-      final statusJson = _decodeJsonMap(statusPayload);
-      final jobsPayload = statusJson['jobs'];
+      final jobsPayload = statusResponse['jobs'];
       final jobs = _decodeJsonList(
         jobsPayload,
       ).map(_DownloadQueueJob.fromJson).toList(growable: false);
       final activeProgress = _DownloadActiveProgress.fromStatusJson(
-        statusJson,
+        statusResponse,
       );
       if (!mounted) {
         return;
@@ -588,10 +571,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      await _downloaderDio.post<Object>(
-        '/queue',
-        data: <String, Object>{'ids': ids},
-      );
+      await _kamiDlClient.addJobs(ids);
       _downloadInputController.clear();
       await _refreshDownloadStatus();
     } catch (error) {
@@ -620,7 +600,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      await _downloaderDio.post<Object>('/start');
+      await _kamiDlClient.startQueue();
       await _refreshDownloadStatus();
     } catch (error) {
       if (mounted) {
@@ -648,7 +628,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      await _downloaderDio.post<Object>('/pause');
+      await _kamiDlClient.pauseQueue();
       await _refreshDownloadStatus();
     } catch (error) {
       if (mounted) {
@@ -676,7 +656,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      await _downloaderDio.delete<Object>('/jobs');
+      await _kamiDlClient.clearFailed();
       await _refreshDownloadStatus();
     } catch (error) {
       if (mounted) {
@@ -696,7 +676,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _cancelDownloadJob(String id) async {
     try {
-      await _downloaderDio.delete<Object>('/jobs/$id');
+      await _kamiDlClient.cancelJob(id);
       await _refreshDownloadStatus();
     } catch (error) {
       if (mounted) {
@@ -710,7 +690,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _retryDownloadJob(String id) async {
     try {
-      await _downloaderDio.post<Object>('/jobs/$id/retry');
+      await _kamiDlClient.retryJob(id);
       await _refreshDownloadStatus();
     } catch (error) {
       if (mounted) {
@@ -2925,25 +2905,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       ),
     );
   }
-}
-
-Map<String, dynamic> _decodeJsonMap(Object? data) {
-  if (data is Map<String, dynamic>) {
-    return data;
-  }
-  if (data is Map) {
-    return Map<String, dynamic>.from(data);
-  }
-  if (data is String) {
-    final decoded = jsonDecode(data);
-    if (decoded is Map<String, dynamic>) {
-      return decoded;
-    }
-    if (decoded is Map) {
-      return Map<String, dynamic>.from(decoded);
-    }
-  }
-  return const <String, dynamic>{};
 }
 
 List<Map<String, dynamic>> _decodeJsonList(Object? data) {
@@ -5180,15 +5141,7 @@ class _DownloaderLogsDialog extends StatefulWidget {
 }
 
 class _DownloaderLogsDialogState extends State<_DownloaderLogsDialog> {
-  final Dio _dio = Dio(
-    BaseOptions(
-      baseUrl: 'http://127.0.0.1:8765',
-      connectTimeout: const Duration(seconds: 2),
-      receiveTimeout: const Duration(seconds: 2),
-      sendTimeout: const Duration(seconds: 2),
-      headers: const {'Content-Type': 'application/json'},
-    ),
-  );
+  final KamiDlClient _kamiDlClient = KamiDlClient();
   final ScrollController _scrollController = ScrollController();
   Timer? _pollTimer;
   List<String> _logs = const [];
@@ -5212,8 +5165,7 @@ class _DownloaderLogsDialogState extends State<_DownloaderLogsDialog> {
 
   Future<void> _refreshLogs() async {
     try {
-      final response = await _dio.get<Object>('/logs');
-      final logs = _decodeLogLines(response.data);
+      final logs = await _kamiDlClient.getLogs();
       if (!mounted) {
         return;
       }
@@ -5230,19 +5182,6 @@ class _DownloaderLogsDialogState extends State<_DownloaderLogsDialog> {
         _isReachable = false;
       });
     }
-  }
-
-  List<String> _decodeLogLines(Object? data) {
-    if (data is List) {
-      return data.map((entry) => entry.toString()).toList(growable: false);
-    }
-    if (data is String) {
-      final decoded = jsonDecode(data);
-      if (decoded is List) {
-        return decoded.map((entry) => entry.toString()).toList(growable: false);
-      }
-    }
-    return const [];
   }
 
   void _scrollToBottom() {

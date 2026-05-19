@@ -160,19 +160,6 @@ class LanraragiClient {
   bool get _canRetryWithEncodedKey =>
       apiKey.isNotEmpty && _encodedApiKey != apiKey;
 
-  // kami-dl
-  Future<void> cancelJob(String id) async {
-    await _dio.delete('/jobs/$id');
-  }
-
-  Future<void> retryJob(String id) async {
-    await _dio.post('/jobs/$id/retry');
-  }
-
-  Future<void> clearFailed() async {
-    await _dio.delete('/jobs');
-  }
-
   static String _normalizeBaseUrl(String value) {
     var normalized = value.trim();
     if (normalized.endsWith('/')) {
