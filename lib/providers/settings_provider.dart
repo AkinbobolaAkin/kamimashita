@@ -1,8 +1,19 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/lanraragi_client.dart';
 import '../models/archive.dart';
 import '../services/settings_storage_service.dart';
+
+/// Provides the app settings model and notifies dependents when persisted
+/// settings or preferences change.
+final settingsProvider = NotifierProvider<SettingsModel, SettingsModel>(
+  SettingsModel.new,
+);
+
+/// Shared provider container used by legacy direct settings access while UI
+/// call sites are migrated to Riverpod reads.
+final settingsProviderContainer = ProviderContainer();
 
 /// Local fallback entry for an in-progress archive.
 class OnDeckEntry {
@@ -76,13 +87,46 @@ class OnDeckEntry {
 
 /// Central app settings provider backed by shared preferences and secure
 /// storage.
-class SettingsModel extends ChangeNotifier {
-  SettingsModel._internal() {
-    _load();
+class SettingsModel extends Notifier<SettingsModel> {
+  SettingsModel();
+
+  /// Temporary compatibility access for call sites that have not yet moved to
+  /// Riverpod reads.
+  static SettingsModel get instance =>
+      settingsProviderContainer.read(settingsProvider.notifier);
+
+  final List<VoidCallback> _listeners = <VoidCallback>[];
+  bool _didStartLoad = false;
+
+  @override
+  SettingsModel build() {
+    if (!_didStartLoad) {
+      _didStartLoad = true;
+      _load();
+    }
+    return this;
   }
 
-  /// Singleton instance used across the app.
-  static final SettingsModel instance = SettingsModel._internal();
+  @override
+  bool updateShouldNotify(SettingsModel previous, SettingsModel next) => true;
+
+  /// Adds a listener for legacy consumers that have not yet moved to Riverpod.
+  void addListener(VoidCallback listener) {
+    _listeners.add(listener);
+  }
+
+  /// Removes a listener registered with [addListener].
+  void removeListener(VoidCallback listener) {
+    _listeners.remove(listener);
+  }
+
+  /// Notifies Riverpod dependents and legacy listeners.
+  void notifyListeners() {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      listener();
+    }
+    state = this;
+  }
 
   /// Current LANraragi server URL.
   String serverUrl = '';

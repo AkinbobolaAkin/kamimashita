@@ -5,7 +5,7 @@ import 'settings_provider.dart';
 
 /// Provides a LanraragiClient when settings are valid, otherwise null.
 final lanraragiClientProvider = Provider<LanraragiClient?>((ref) {
-  final settings = SettingsModel.instance;
+  final settings = ref.watch(settingsProvider);
   if (!settings.isValid) return null;
   return LanraragiClient(settings.serverUrl, settings.apiKey);
 });

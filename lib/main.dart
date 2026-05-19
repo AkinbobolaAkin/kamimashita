@@ -16,6 +16,7 @@ const int _kamaDlPort = 8765;
 /// Entry point for the Kamimashita app.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final providerContainer = settingsProviderContainer;
 
   if (_isDesktopPlatform) {
     await windowManager.ensureInitialized();
@@ -29,19 +30,24 @@ Future<void> main() async {
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();
       await windowManager.focus();
-      await _startKamaDlIfConfigured();
+      await _startKamaDlIfConfigured(providerContainer);
     });
   }
 
-  runApp(const ProviderScope(child: MyApp()));
+  runApp(
+    UncontrolledProviderScope(
+      container: providerContainer,
+      child: const MyApp(),
+    ),
+  );
 }
 
-Future<void> _startKamaDlIfConfigured() async {
+Future<void> _startKamaDlIfConfigured(ProviderContainer container) async {
   if (await _isKamiDlPortInUse()) {
     return;
   }
 
-  final settings = SettingsModel.instance;
+  final settings = container.read(settingsProvider);
   if (!settings.isLoaded) {
     await settings.addListenerFuture();
   }
