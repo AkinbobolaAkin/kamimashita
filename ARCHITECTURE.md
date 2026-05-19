@@ -167,6 +167,10 @@ It exposes:
 
 - `getStatus()` -> `GET /status`
 - `addJobs(ids)` -> `POST /queue`
+- `getOwnedGalleryIds()` -> `GET /owned`
+- `searchGalleries(...)` -> `GET /search`
+- `queueGalleryIds(ids)` -> `POST /queue`
+- `thumbnailUrl(path)` -> builds the local `/thumbnail` URL
 - `startQueue()` -> `POST /start`
 - `pauseQueue()` -> `POST /pause`
 - `clearFailed()` -> `DELETE /jobs`
@@ -174,9 +178,8 @@ It exposes:
 - `retryJob(id)` -> `POST /jobs/{id}/retry`
 - `getLogs()` -> `GET /logs`
 
-The download panel and downloader logs dialog use this client. The nhentai
-search modal still uses its own local Dio instance for `/search`, `/owned`, and
-`/queue`.
+The download panel, downloader logs dialog, and nhentai search modal all use
+this client for local downloader API access.
 
 ## 7. Models
 

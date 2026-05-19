@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../api/kami_dl_client.dart';
 import 'theme.dart';
 
 class NhentaiSearchModal extends StatefulWidget {
@@ -36,16 +36,8 @@ class NhentaiSearchModal extends StatefulWidget {
 }
 
 class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
-  static const _baseUrl = 'http://127.0.0.1:8765';
-
-  final Dio _dio = Dio(
-    BaseOptions(
-      baseUrl: _baseUrl,
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 12),
-      sendTimeout: const Duration(seconds: 8),
-      headers: const {'Content-Type': 'application/json'},
-    ),
+  final KamiDlClient _kamiDlClient = KamiDlClient(
+    baseUrl: 'http://127.0.0.1:8765',
   );
   final TextEditingController _queryController = TextEditingController();
   final TextEditingController _pageInputController = TextEditingController();
@@ -99,18 +91,14 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
 
   Future<void> _loadOwned() async {
     try {
-      final response = await _dio.get<Object>('/owned');
-      final payload = response.data;
-      final ids = payload is List
-          ? payload.map((value) => value.toString()).toSet()
-          : <String>{};
+      final ids = await _kamiDlClient.getOwnedGalleryIds();
       if (!mounted) {
         return;
       }
       setState(() {
         _ownedIds
           ..clear()
-          ..addAll(ids);
+          ..addAll(ids.toSet());
         _isLoadingOwned = false;
       });
     } catch (error) {
@@ -220,19 +208,15 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
     int page,
     String sort,
   ) async {
-    final response = await _dio.get<Object>(
-      '/search',
-      queryParameters: <String, Object>{
-        'query': query,
-        'page': page,
-        'sort': sort,
-      },
+    final json = await _kamiDlClient.searchGalleries(
+      query: query,
+      page: page,
+      sort: sort,
     );
-    final json = response.data;
-    if (json is! Map) {
-      throw StateError('Invalid search response');
-    }
-    return _NhentaiSearchResult.fromJson(json.cast<String, Object?>());
+    return _NhentaiSearchResult.fromJson(
+      json,
+      thumbnailUrlBuilder: _kamiDlClient.thumbnailUrl,
+    );
   }
 
   Future<void> _queueSelected() {
@@ -265,7 +249,7 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
 
     setState(() => _isQueueing = true);
     try {
-      await _dio.post<Object>('/queue', data: <String, Object>{'ids': ids});
+      await _kamiDlClient.queueGalleryIds(ids);
       if (!mounted) {
         return;
       }
@@ -1055,15 +1039,20 @@ class _NhentaiSearchResult {
     required this.numPages,
   });
 
-  factory _NhentaiSearchResult.fromJson(Map<String, Object?> json) {
+  factory _NhentaiSearchResult.fromJson(
+    Map<String, Object?> json, {
+    required String Function(String path) thumbnailUrlBuilder,
+  }) {
     final rawResults = json['results'];
     return _NhentaiSearchResult(
       results: rawResults is List
           ? rawResults
                 .whereType<Map>()
                 .map(
-                  (item) =>
-                      _NhentaiSearchItem.fromJson(item.cast<String, Object?>()),
+                  (item) => _NhentaiSearchItem.fromJson(
+                    item.cast<String, Object?>(),
+                    thumbnailUrlBuilder: thumbnailUrlBuilder,
+                  ),
                 )
                 .toList(growable: false)
           : const <_NhentaiSearchItem>[],
@@ -1081,30 +1070,28 @@ class _NhentaiSearchItem {
   const _NhentaiSearchItem({
     required this.id,
     required this.title,
-    required this.thumbnail,
+    required this.thumbnailUrl,
     required this.numPages,
   });
 
-  factory _NhentaiSearchItem.fromJson(Map<String, Object?> json) {
+  factory _NhentaiSearchItem.fromJson(
+    Map<String, Object?> json, {
+    required String Function(String path) thumbnailUrlBuilder,
+  }) {
     final id = _readInt(json['id']);
+    final thumbnail = json['thumbnail']?.toString() ?? '';
     return _NhentaiSearchItem(
       id: id.toString(),
       title: json['title']?.toString() ?? id.toString(),
-      thumbnail: json['thumbnail']?.toString() ?? '',
+      thumbnailUrl: thumbnailUrlBuilder(thumbnail),
       numPages: _readInt(json['num_pages']),
     );
   }
 
   final String id;
   final String title;
-  final String thumbnail;
+  final String thumbnailUrl;
   final int numPages;
-
-  String get thumbnailUrl {
-    return Uri.parse(
-      '${_NhentaiSearchModalState._baseUrl}/thumbnail',
-    ).replace(queryParameters: <String, String>{'path': thumbnail}).toString();
-  }
 }
 
 int _readInt(Object? value) {

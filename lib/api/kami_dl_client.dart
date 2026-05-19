@@ -39,6 +39,41 @@ class KamiDlClient {
     await _dio.post<Object>('/queue', data: <String, Object>{'ids': ids});
   }
 
+  Future<List<String>> getOwnedGalleryIds() async {
+    final response = await _dio.get<Object>('/owned');
+    return _decodeStringList(response.data);
+  }
+
+  Future<Map<String, dynamic>> searchGalleries({
+    required String query,
+    required int page,
+    required String sort,
+  }) async {
+    final response = await _dio.get<Object>(
+      '/search',
+      queryParameters: <String, Object>{
+        'query': query,
+        'page': page,
+        'sort': sort,
+      },
+      options: Options(
+        receiveTimeout: const Duration(seconds: 12),
+        sendTimeout: const Duration(seconds: 8),
+      ),
+    );
+    return _decodeJsonMap(response.data);
+  }
+
+  Future<void> queueGalleryIds(List<String> ids) async {
+    await addJobs(ids);
+  }
+
+  String thumbnailUrl(String path) {
+    return Uri.parse(
+      '$baseUrl/thumbnail',
+    ).replace(queryParameters: <String, String>{'path': path}).toString();
+  }
+
   Future<void> startQueue() async {
     await _dio.post<Object>('/start');
   }
@@ -92,6 +127,19 @@ class KamiDlClient {
   }
 
   static List<String> _decodeLogLines(Object? data) {
+    if (data is List) {
+      return data.map((entry) => entry.toString()).toList(growable: false);
+    }
+    if (data is String) {
+      final decoded = jsonDecode(data);
+      if (decoded is List) {
+        return decoded.map((entry) => entry.toString()).toList(growable: false);
+      }
+    }
+    return const [];
+  }
+
+  static List<String> _decodeStringList(Object? data) {
     if (data is List) {
       return data.map((entry) => entry.toString()).toList(growable: false);
     }
