@@ -7,14 +7,20 @@ import 'settings_provider.dart';
 /// Invalidating this provider triggers the library screen to reload data.
 final libraryProvider = Provider<Object>((ref) => Object());
 
-final libraryStateProvider = Provider<LibraryState>((ref) {
-  return LibraryState.instance;
-});
+final libraryStateProvider = NotifierProvider<LibraryState, LibraryState>(
+  LibraryState.new,
+);
 
-class LibraryState extends ChangeNotifier {
-  LibraryState._();
+class LibraryState extends Notifier<LibraryState> {
+  LibraryState();
 
-  static final LibraryState instance = LibraryState._();
+  final List<VoidCallback> _listeners = <VoidCallback>[];
+
+  @override
+  LibraryState build() => this;
+
+  @override
+  bool updateShouldNotify(LibraryState previous, LibraryState next) => true;
 
   List<Archive> _items = const [];
   List<OnDeckEntry> _onDeckEntries = const [];
@@ -23,6 +29,21 @@ class LibraryState extends ChangeNotifier {
   List<Archive> get items => _items;
   List<OnDeckEntry> get onDeckEntries => _onDeckEntries;
   int? get lastKnownArchiveCount => _lastKnownArchiveCount;
+
+  void addListener(VoidCallback listener) {
+    _listeners.add(listener);
+  }
+
+  void removeListener(VoidCallback listener) {
+    _listeners.remove(listener);
+  }
+
+  void notifyListeners() {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      listener();
+    }
+    state = this;
+  }
 
   void setItems(List<Archive> items, {int? archiveCount}) {
     _items = List.unmodifiable(items);
