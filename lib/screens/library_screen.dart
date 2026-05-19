@@ -105,6 +105,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   final _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   late final ProviderSubscription<Object> _libraryRefreshSubscription;
+  late final ProviderSubscription<SettingsModel> _settingsSubscription;
   Timer? _focusRevalidateTimer;
   List<Archive> _items = const [];
   List<LanraragiTagStat> _tagStats = const [];
@@ -179,6 +180,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   LibraryState get _libraryState => ref.read(libraryStateProvider);
+
+  SettingsModel get _settings => ref.read(settingsProvider);
 
   _LibraryHistoryEntry get _currentLibraryHistoryEntry => _LibraryHistoryEntry(
     searchQuery: _activeQuery,
@@ -270,13 +273,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       previous,
       next,
     ) {
-      if (!mounted || !SettingsModel.instance.isValid) {
+      if (!mounted || !_settings.isValid) {
         return;
       }
       _reloadLibrary();
     });
+    _settingsSubscription = ref.listenManual<SettingsModel>(settingsProvider, (
+      previous,
+      next,
+    ) {
+      _onSettingsChanged(next);
+    });
     ref.read(libraryStateProvider).addListener(_handleLibraryStateChanged);
-    SettingsModel.instance.addListener(_onSettingsChanged);
     _controller.addListener(_onQueryChanged);
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -286,7 +294,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   @override
   void onWindowFocus() {
-    if (!mounted || !SettingsModel.instance.isValid) {
+    if (!mounted || !_settings.isValid) {
       return;
     }
     _focusRevalidateTimer?.cancel();
@@ -295,8 +303,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  void _onSettingsChanged() {
-    final settings = SettingsModel.instance;
+  void _onSettingsChanged([SettingsModel? updatedSettings]) {
+    final settings = updatedSettings ?? _settings;
     final nextKey = '${settings.serverUrl}|${settings.apiKey}';
     final connectionChanged = nextKey != _settingsConnectionKey;
 
@@ -361,7 +369,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _maybeRunInitialLibraryLoad() {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (_didRunInitialLibraryLoad || !settings.isLoaded) {
       return;
     }
@@ -402,7 +410,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   void _persistLibraryFilters() {
     unawaited(
-      SettingsModel.instance.updateLibraryPreferences(
+      _settings.updateLibraryPreferences(
         selectedCategoryId: _selectedCategoryId ?? '',
         sortId: _selectedSort.id,
         sortOrder: _sortOrder,
@@ -432,7 +440,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _highlightedSuggestionIndex = -1;
     });
 
-    unawaited(SettingsModel.instance.clearLibraryPreferences());
+    unawaited(_settings.clearLibraryPreferences());
     _reloadLibrary(query: '');
   }
 
@@ -443,8 +451,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
     _focusRevalidateTimer?.cancel();
     _libraryRefreshSubscription.close();
+    _settingsSubscription.close();
     ref.read(libraryStateProvider).removeListener(_handleLibraryStateChanged);
-    SettingsModel.instance.removeListener(_onSettingsChanged);
     _controller.removeListener(_onQueryChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -499,7 +507,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _revalidateLibraryOnFocus() async {
-    if (!mounted || !SettingsModel.instance.isValid) {
+    if (!mounted || !_settings.isValid) {
       return;
     }
 
@@ -554,7 +562,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     required bool showIndicator,
     required bool showErrorToast,
   }) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isBackgroundLibraryRefreshActive) {
       return;
     }
@@ -800,7 +808,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _updateSelectedArchiveRating(int tappedRating) async {
     final archive = _selectedArchive;
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (archive == null ||
         archive.id.trim().isEmpty ||
         !settings.isValid ||
@@ -901,7 +909,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _loadMore({int? generation, bool fromReload = false}) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1002,7 +1010,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _loadCategories({bool force = false}) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isLoadingCategories) {
       return;
     }
@@ -1090,7 +1098,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _deleteSelectedArchive() async {
     final archive = _selectedArchive;
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (archive == null || archive.id.trim().isEmpty || !settings.isValid) {
       return;
     }
@@ -1146,7 +1154,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       });
       _libraryState.setItems(nextItems, archiveCount: nextArchiveCount);
       _libraryState.setOnDeckEntries(nextOnDeckEntries);
-      await SettingsModel.instance.removeOnDeckEntry(archiveId);
+      await _settings.removeOnDeckEntry(archiveId);
       _closeArchiveDetails();
       _showStatusSnackBar('Archive deleted.', isError: false);
     } catch (error) {
@@ -1190,7 +1198,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1249,7 +1257,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1289,7 +1297,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1329,7 +1337,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _loadSelectedArchiveCategories(String archiveId) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || archiveId.isEmpty) {
       return;
     }
@@ -1384,7 +1392,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1439,7 +1447,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1488,7 +1496,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1533,7 +1541,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _openOnDeckEntry(OnDeckEntry entry) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1576,7 +1584,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _applyLocalOnDeckFallback() {
-    final entries = SettingsModel.instance.onDeckEntries.toList(
+    final entries = _settings.onDeckEntries.toList(
       growable: false,
     );
     setState(() {
@@ -1591,7 +1599,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _refreshOnDeck() async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1665,7 +1673,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       _setRandomPickMessage(AppStrings.configureServerFirst, isError: true);
       return;
@@ -1730,7 +1738,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _ensureTagStatsLoaded() async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isLoadingTagStats) {
       return;
     }
@@ -2478,7 +2486,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   @override
   Widget build(BuildContext context) {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     final hasClient = settings.isValid;
 
     void openSettings() {

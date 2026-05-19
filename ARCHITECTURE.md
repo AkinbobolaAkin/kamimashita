@@ -1,1181 +1,471 @@
 # Kamimashita Architecture
 
-This document explains how the app works from top to bottom. It is written for a developer who already knows the repository and wants a reliable mental model for explaining or changing any part of it.
+This document describes the current codebase under `lib/` and `kami-dl/`.
+Kamimashita is a Flutter desktop-first LANraragi client with an embedded
+companion downloader process for nhentai galleries.
 
-## 1. App Overview
+## 1. System Overview
 
-Kamimashita is a Flutter app for browsing a LANraragi library, opening an archive, and reading its pages with desktop-friendly controls.
+The repository contains two cooperating applications:
 
-LANraragi is a self-hosted server for managing and reading manga, doujinshi, and other image-based archives.
+- The Flutter app in `lib/` provides the user interface for browsing a
+  LANraragi library, searching and filtering archives, managing categories,
+  reading pages, saving local preferences, and controlling the local downloader.
+- The Go service in `kami-dl/` runs on `127.0.0.1:8765`. It searches nhentai,
+  queues gallery downloads, builds CBZ files with ComicInfo metadata, scans the
+  local library for already-owned galleries, and exposes status/log endpoints to
+  Flutter.
 
-The app connects to LANraragi over HTTP using the server URL and API key entered in settings. Once connected, it uses the LANraragi API to:
+LANraragi remains the source of truth for the main library. The app talks to it
+through `LanraragiClient`. Local storage is used for connection settings,
+library UI preferences, reader preferences, and an On Deck fallback when
+server-side progress tracking is unavailable.
 
-- load library results
-- fetch archive details
-- fetch page image URLs
-- read and edit categories
-- sync reading progress
-- fetch tag statistics for search suggestions
+## 2. Flutter Layout
 
-At a high level, the app is a thin client. Most real content lives on the LANraragi server, while the app is responsible for presentation, local preferences, and a local fallback for in-progress reading history when server-side progress tracking is unavailable.
+The Flutter app is organized by role:
 
-## 2. Architecture Overview
+- `lib/main.dart`: application startup, desktop window setup, shared
+  Riverpod container installation, and `kami-dl.exe` launch.
+- `lib/api/`: HTTP clients for LANraragi and the local downloader.
+- `lib/models/`: immutable app models such as `Archive`, `OnDeckEntry`, and
+  `LibrarySortOption`.
+- `lib/providers/`: Riverpod `Notifier` objects and provider exports.
+- `lib/services/`: persistent storage service.
+- `lib/screens/`: top-level screens for library, reader, and settings.
+- `lib/widgets/`: reusable UI surfaces pulled out of the screens.
+- `lib/utils/`: app lifecycle and centralized strings.
 
-The code is split into a small number of layers.
+The UI is intentionally screen-driven. Shared state exists, but most workflows
+remain close to the screen that owns them.
 
-### UI layer
+## 3. Startup And Window Lifecycle
 
-The UI lives mainly in `lib/screens/` and `lib/widgets/`.
+`lib/main.dart` creates and reuses `settingsProviderContainer`, initializes
+`window_manager` on desktop platforms, sets the minimum window size to
+`800 x 600`, hides the native title bar, and runs `MyApp` inside
+`UncontrolledProviderScope`.
 
-- `library_screen.dart` is the main browsing screen.
-- `reader_screen.dart` is the reading experience.
-- `settings_screen.dart` is the server connection form.
-- `cover_card.dart` and a few private widgets inside the screen files handle reusable visual pieces.
+During desktop startup, `_startKamaDlIfConfigured()` checks whether port `8765`
+is already accepting connections. If not, it waits for settings to load, requires
+a configured content folder, looks for `kami-dl.exe` next to the Flutter app
+executable, and launches it detached with:
 
-The UI is stateful in the normal Flutter sense: screens keep their own transient UI state such as loading flags, selected items, search text, popovers, hover state, and scroll positions.
+- `--output <contentFolderPath>`
+- `--api-key <nhentaiApiKey>` when one is configured
 
-### State management layer
+`MyApp` is a small `MaterialApp` using `AppStrings.appTitle`,
+`AppTheme.theme`, and `LibraryScreen` as `home`. There is no named route table;
+screens are opened imperatively with `Navigator.push`.
 
-The app uses Riverpod, but in a very light way.
-
-There are only a few providers, and most of the real data is held inside singleton `ChangeNotifier` objects:
-
-- `SettingsModel.instance` stores connection settings, reader preferences, and local On Deck fallback data.
-- `LibraryState.instance` stores the currently loaded library items, On Deck entries, and the last known archive count.
-- `lanraragiClientProvider` creates a `LanraragiClient` from the current saved settings when the connection is valid.
-
-This means the app is not built around a large reactive state graph. Instead, it mixes:
-
-- `ChangeNotifier` singletons for shared state
-- Riverpod providers as access points and refresh triggers
-- local widget state for screen-specific behavior
-
-### API layer
-
-`lib/api/lanraragi_client.dart` wraps every LANraragi call used by the app. It is the only place that should know about raw endpoint paths, headers, timeout behavior, or inconsistent response formats.
-
-It also contains small API-facing data classes such as:
-
-- `ArchivePage`
-- `ArchiveSearchOptions`
-- `LanraragiCategory`
-- `LanraragiTagStat`
-- `LanraragiException`
-
-### Model layer
-
-The core domain model is `Archive` in `lib/models/archive.dart`.
-
-There is also a sort-option model in `lib/models/library_sort_option.dart`.
-
-One important detail: `OnDeckEntry` is not in `lib/models/`. It lives inside `settings_provider.dart` because it is treated as local persisted app state rather than a direct server model.
-
-### Persistence layer
-
-`lib/services/settings_storage_service.dart` handles local storage.
-
-- `SharedPreferences` stores non-sensitive values such as server URL, reader preferences, and cached local On Deck entries.
-- `FlutterSecureStorage` stores the API key.
-
-### How the layers relate
-
-In normal use, the flow looks like this:
-
-1. `main.dart` starts the app and shows `LibraryScreen`.
-2. `SettingsModel` loads persisted settings in the background.
-3. `LibraryScreen` reacts to those settings and, if the connection is valid, loads categories, On Deck entries, and archive results.
-4. When the user opens an archive, `ReaderScreen` uses `LanraragiClient` to fetch full archive data and page URLs.
-5. Reader progress is synced back to the server when possible, and mirrored into the local On Deck cache.
-
-## 3. Entry Point
-
-The app starts in `lib/main.dart`.
-
-### `main()`
-
-`main()` does five things:
-
-1. calls `WidgetsFlutterBinding.ensureInitialized()`
-2. if the app is running on desktop, initializes `window_manager`
-3. sets a minimum desktop window size of `800 x 600`
-4. once the desktop window is ready, starts `kami-dl.exe` if it is configured and not already listening on port `8765`
-5. runs the app inside a Riverpod `ProviderScope`
-
-Desktop startup also configures:
-
-- hidden title bar styling
-- custom background color from `AppTheme.background`
-- `show()` and `focus()` once the window is ready
-
-`_startKamaDlIfConfigured()` checks whether localhost port `8765` is already in use. If not, it waits for `SettingsModel` to finish loading, requires a non-empty content folder path, looks for `kami-dl.exe` next to the app executable, and starts it detached with `--output <contentFolderPath>`. If an nhentai API key is saved, it also passes `--api-key <nhentaiApiKey>`.
-
-### `MyApp`
-
-`MyApp` is a small `StatelessWidget` that builds a `MaterialApp` with:
-
-- title from `AppStrings.appTitle`
-- theme from `AppTheme.theme`
-- `LibraryScreen` as `home`
-- debug banner disabled
-
-### Initial routing
-
-There is no route table and no named-router setup. The app always starts on `LibraryScreen`, and every other screen is opened with `Navigator.push` and a `MaterialPageRoute`.
-
-That means the launch path is simple:
-
-`main()` -> `ProviderScope` -> `MyApp` -> `MaterialApp(home: LibraryScreen)`
+`lib/utils/app_lifecycle.dart` currently defines `closeApp()`, which force-kills
+`kami-dl.exe` with `taskkill` and then exits the Flutter process.
 
 ## 4. State Management
 
-This section lists every provider and the shared state objects behind them.
+The app uses Riverpod as the access path for shared settings and library state.
+The shared models are `Notifier` instances that return themselves from
+`build()`, while screens and widgets read or watch them through providers.
 
-### `SettingsModel` in `lib/providers/settings_provider.dart`
+### Settings
 
-`SettingsModel` is a singleton `ChangeNotifier`. It is the central storage for configuration and reader preferences.
+`settingsProvider` exposes `SettingsModel`, a Riverpod `Notifier<SettingsModel>`.
+App code reads it with `ref.read(settingsProvider)`, watches it with
+`ref.watch(settingsProvider)`, or subscribes with `ref.listenManual(...)`.
+`main.dart` reads the same provider from the shared `settingsProviderContainer`
+before `runApp()` so startup code can wait for persisted settings.
 
-It holds:
+`SettingsModel` stores:
 
-- `serverUrl`: LANraragi base URL
-- `apiKey`: raw or encoded API key as last saved
-- `contentFolderPath`: local output folder used by `kami-dl`
-- `nhentaiApiKey`: optional API key passed to `kami-dl`
-- `cropThumbnails`: persisted but currently not used by the UI rendering path
-- `readerFitMode`: saved fit mode string such as `contain` or `fitWidth`
-- `readerContinuousScroll`: whether the reader uses scroll mode instead of page mode
-- `readerRightToLeft`: whether reading direction is reversed
-- `readerAutoHideChrome`: whether reader controls hide themselves after inactivity
-- `readerFullscreen`: preferred fullscreen state for desktop reader sessions
-- `onDeckEntries`: locally saved in-progress archive list
-- `useLocalOnDeckFallback`: whether the app should stop trusting server progress and use local On Deck data instead
-- `isLoaded`: whether persisted settings have finished loading
+- LANraragi connection: `serverUrl`, `apiKey`
+- local downloader config: `contentFolderPath`, `nhentaiApiKey`
+- library preferences: selected category, sort id, sort order, new-only,
+  untagged-only, and hide-completed filters
+- reader preferences: fit mode, continuous scroll, right-to-left navigation,
+  auto-hide chrome, zoom level, and fullscreen preference
+- fallback reading history: `onDeckEntries` and `useLocalOnDeckFallback`
+- load state: `isLoaded`
+
+It persists through `SettingsStorageService` and notifies Riverpod dependents
+when settings or preferences change.
+
+### Library State
+
+`libraryStateProvider` exposes `LibraryState`, another `Notifier` that returns
+itself from `build()`. It stores the currently visible archive list, sidebar
+On Deck entries, and the last known archive count. `LibraryScreen` subscribes to
+this provider-backed state while reader workflows update it through `ref.read`.
+
+`libraryProvider` is a simple invalidation trigger. `LibraryScreen` listens to
+it, and category mutations call `ref.invalidate(libraryProvider)` to reload the
+current view.
+
+### Client Provider
+
+`lanraragiClientProvider` returns a `LanraragiClient` when settings are valid,
+otherwise `null`. Reader and library workflows use this provider for most server
+requests.
+
+## 5. Persistence
+
+`lib/services/settings_storage_service.dart` persists non-sensitive values in
+`SharedPreferences` and the LANraragi API key in `FlutterSecureStorage`.
+
+Stored shared-preference values include:
+
+- server URL
+- content folder path
+- nhentai API key
+- persisted library category/sort/filter preferences
+- reader fit mode, continuous scroll, right-to-left mode, auto-hide chrome,
+  zoom level, and fullscreen mode
+- local On Deck entries
+- local On Deck fallback flag
+
+The service also migrates a legacy API key from shared preferences into secure
+storage, normalizes trailing commas from server URLs, and drops completed or
+invalid On Deck entries while loading.
+
+## 6. API Clients
+
+### LANraragi
+
+`lib/api/lanraragi_client.dart` owns all LANraragi HTTP details. It normalizes a
+base URL by removing a trailing slash and a trailing `/api`, accepts raw or
+base64-encoded API keys, builds bearer auth headers, and retries 401 responses
+with an explicitly encoded key when useful.
+
+The client wraps Dio exceptions in `LanraragiException` with UI-friendly
+messages. It also normalizes inconsistent response shapes by unwrapping lists
+from direct arrays, `results`, `data`, or the first list value in an object.
+
+Main LANraragi capabilities:
+
+- `getServerInfo()` for settings connection tests
+- `fetchArchivePage()` and `search()` for paginated library search
+- category CRUD and archive/category membership updates
+- `deleteArchive()`
+- `updateArchiveMetadata()` for tag/rating updates
+- `getOnDeckArchives()` using `sortBy: lastread` and `hideCompleted`
+- `getRandomArchive()`
+- `getArchive()` for full archive metadata
+- `getTagStats()` and `getArchiveCount()`
+- `updateArchiveProgress()` and `clearArchiveIsNew()`
+- `getPageUrls()`, which prefers OPDS page URLs when a page count is known and
+  otherwise falls back to `/api/archives/{id}/files`
+
+API-facing helper types live in this same file:
+`LanraragiException`, `LanraragiTagStat`, `ArchivePage`,
+`ArchiveSearchOptions`, and `LanraragiCategory`.
+
+### Local Downloader
+
+`lib/api/kami_dl_client.dart` is the Flutter wrapper for `http://localhost:8765`.
+It has short Dio timeouts and JSON helpers for status and logs.
 
 It exposes:
 
-- `isValid`: true when both server URL and API key are present
-- `authHeader()`: Authorization header map for LANraragi requests
-- `update(...)`: updates and persists connection settings
-- `updateReaderPreferences(...)`: updates and persists reader preferences
-- `upsertOnDeckEntry(...)`: adds or updates a local in-progress entry
-- `setUseLocalOnDeckFallback(bool)`: switches the app into or out of local On Deck mode
-- `clear()`: resets everything and clears storage
-
-Who uses it:
-
-- `client_provider.dart` to decide whether a `LanraragiClient` can be created
-- `LibraryScreen` to know whether it can load data and whether it should use local On Deck fallback
-- `ReaderScreen` to load and save reader preferences and auth headers
-- `SettingsScreen` to read and save connection info
-- `ArchiveThumbnail` to build authenticated image requests
-
-### `OnDeckEntry` in `lib/providers/settings_provider.dart`
-
-`OnDeckEntry` represents a locally stored “continue reading” item.
-
-It holds:
-
-- `archiveId`
-- `title`
-- `currentPage`
-- `totalPages`
-- `updatedAt`
-
-It exposes:
-
-- `fromJson(...)`
-- `fromArchive(...)`
-- `toJson()`
-- `isCompleted`
-
-This model is used for the sidebar’s On Deck list and for local fallback when the server does not support progress tracking.
-
-### `lanraragiClientProvider` in `lib/providers/client_provider.dart`
-
-This is a plain Riverpod `Provider<LanraragiClient?>`.
-
-It returns:
-
-- a `LanraragiClient` built from the current settings when `SettingsModel.isValid` is true
-- `null` otherwise
-
-Who uses it:
-
-- `ReaderScreen` uses it directly while loading a document
-
-Most of the rest of the app constructs `LanraragiClient` directly from `SettingsModel.instance`, so this provider is not the only way the API client is accessed.
-
-### `libraryProvider` in `lib/providers/library_provider.dart`
-
-This provider does not hold data. It exists as an invalidation trigger.
-
-`LibraryScreen` listens to it with `ref.listenManual(...)`. When other code calls `ref.invalidate(libraryProvider)`, the library screen reloads its current data.
-
-This is used after actions that can change the visible library, such as category changes.
-
-### `LibraryState` and `libraryStateProvider` in `lib/providers/library_provider.dart`
-
-`LibraryState` is another singleton `ChangeNotifier`.
-
-It holds:
-
-- `_items`: the current loaded archive list
-- `_onDeckEntries`: the current sidebar On Deck list
-- `_lastKnownArchiveCount`: last known total archive count from the server
-
-It exposes:
-
-- `items`
-- `onDeckEntries`
-- `lastKnownArchiveCount`
-- `setItems(...)`
-- `clearItems()`
-- `updateArchiveProgress(...)`
-- `setOnDeckEntries(...)`
-- `clearOnDeckEntries()`
-- `upsertOnDeckEntry(...)`
-
-Who uses it:
-
-- `LibraryScreen` mirrors loaded library results into it and listens to it for external updates
-- `ReaderScreen` updates archive progress and On Deck entries while reading
-
-### Overall state pattern
-
-The important thing to understand is that there are three kinds of state in this app:
-
-1. persisted app state in `SettingsModel`
-2. shared session state in `LibraryState`
-3. screen-local UI state inside `LibraryScreen` and `ReaderScreen`
-
-If you are changing behavior, it is worth deciding which bucket the change belongs in before writing code.
-
-## 5. API Layer
-
-All LANraragi API work lives in `lib/api/lanraragi_client.dart`.
-
-### Client setup
-
-`LanraragiClient` wraps a `Dio` instance with:
-
-- a normalized base URL
-- 15 second connect timeout
-- 15 second receive timeout
-- JSON `Accept` header
-
-Base URL normalization removes:
-
-- trailing `/`
-- a trailing `/api` suffix if the user included it in settings
-
-This lets users enter either the root server URL or the API URL without breaking requests.
-
-### Authentication
-
-LANraragi expects a bearer token, and this client handles two input cases:
-
-- user enters a raw API key
-- user enters an already base64-encoded API key
-
-`normalizeApiKey()` checks whether the key already looks base64-encoded. If not, it encodes it.
-
-`authorizationHeaders()` then returns:
-
-`Authorization: Bearer <normalized-key>`
-
-The client also has a retry path for `401` errors. If the saved key was not the same as its encoded form, it retries once with the explicitly encoded version.
-
-### Error handling
-
-Every public request method catches `DioException` and converts it into a `LanraragiException` with a user-facing message.
-
-Examples:
-
-- `401` -> authentication failed
-- `404` -> endpoint not found, likely bad server URL
-- timeout -> connection timed out
-- connection error -> server unreachable
-- JSON body with `error` -> surface the server-provided message
-
-This is why most UI code just strips the `LanraragiException:` prefix and shows the rest of the text directly.
-
-### Response normalization
-
-LANraragi responses are not treated as perfectly consistent. The client includes helpers to:
-
-- unwrap lists whether they are returned directly, under `results`, under `data`, or as the first list inside an object
-- parse counts from multiple possible keys
-- extract page URLs from multiple response shapes
-
-That makes the rest of the app simpler, because screen code can work with clean Dart objects instead of raw JSON.
-
-### Endpoints used by the app
-
-#### Server info
-
-- `GET /api/info`
-- method: `getServerInfo()`
-- used by: `SettingsScreen` to test a connection
-
-#### Library search
-
-- `GET /api/search`
-- method: `fetchArchivePage(...)`
-- used by: `LibraryScreen`
-
-Query parameters include:
-
-- `filter`
-- `start`
-- `category`
-- `sortby`
-- `order`
-- `newonly`
-- `untaggedonly`
-- `hidecompleted`
-- `groupby_tanks`
-
-The method returns `ArchivePage`, which contains:
-
-- `items`
-- `recordsTotal`
-- `recordsFiltered`
-- `start`
-- `nextStart`
-- `hasMore`
-
-#### Categories
-
-- `GET /api/categories` -> `getCategories()`
-- `PUT /api/categories` -> `createCategory(...)`
-- `PUT /api/categories/{categoryId}` -> `updateCategory(...)`
-- `DELETE /api/categories/{categoryId}` -> `deleteCategory(...)`
-- `GET /api/archives/{archiveId}/categories` -> `getArchiveCategories(...)`
-- `PUT /api/categories/{categoryId}/{archiveId}` -> `addArchiveToCategory(...)`
-- `DELETE /api/categories/{categoryId}/{archiveId}` -> `removeArchiveFromCategory(...)`
-
-The app sorts categories so pinned items appear first, then the rest alphabetically.
-
-#### Tag statistics
-
-- `GET /api/database/stats`
-- methods: `getTagStats()` and `getArchiveCount()`
-
-`getTagStats()` requests:
-
-- `minweight=2`
-- `hide_excluded_namespaces=true`
-
-These statistics are used for search suggestions.
-
-`getArchiveCount()` reads the same general stats payload but only extracts an archive count. `LibraryScreen` uses that number to cheaply detect whether the library changed while the window was unfocused.
-
-#### On Deck and random archive
-
-- On Deck is not a special LANraragi endpoint in this app
-- method: `getOnDeckArchives()`
-
-It simply calls the normal search endpoint with:
-
-- `sortBy: lastread`
-- `hideCompleted: true`
-
-Random archive uses:
-
-- `GET /api/search/random?count=1`
-- method: `getRandomArchive()`
-
-#### Single archive and progress
-
-- `GET /api/archives/{archiveId}` -> `getArchive(...)`
-- `PUT /api/archives/{archiveId}/progress/{page}` -> `updateArchiveProgress(...)`
-- `DELETE /api/archives/{archiveId}/isnew` -> `clearArchiveIsNew(...)`
-
-The reader uses these to fill missing archive fields, sync reading progress, and clear the “new” marker after opening a new archive.
-
-#### Page image URLs
-
-Page URL loading is more nuanced than the rest of the client.
-
-`getPageUrls(...)` prefers two strategies:
-
-1. If the app already knows the page count, it builds OPDS page URLs directly using:
-   `/api/opds/{archiveId}/pse?page=<n>`
-2. Otherwise it tries `GET /api/archives/{archiveId}/files` and extracts file names or URLs from the response.
-
-If the file listing request fails but a page count is known, it still falls back to OPDS URLs.
-
-This makes page loading more robust across LANraragi instances.
-
-### kami-dl API
-
-The app also talks to the local `kami-dl` process from `LibraryScreen`, using a separate `Dio` instance pointed at:
-
-`http://localhost:8765`
-
-This is separate from the user-configured LANraragi server URL.
-
-Endpoints used by the download panel:
-
-- `POST /queue` -> queue one or more gallery IDs
-- `POST /start` -> start pending jobs
-- `POST /pause` -> pause active downloads and return queued work to pending
-- `GET /status` -> health check and full status snapshot
-- `GET /logs` -> downloader logs dialog
-- `DELETE /jobs` -> clear failed jobs
-- `DELETE /jobs/{id}` -> cancel a pending or downloading job
-- `POST /jobs/{id}/retry` -> retry a failed job
-
-`GET /status` is the connection check used by the download panel. `LibraryScreen` prints the exact health-check URL to the debug console, treats a non-2xx response as unreachable, catches request exceptions, and sets `_isDownloaderReachable` to `false` when the status request fails. That is what makes the panel show “Downloader not running.”
-
-`lanraragi_client.dart` also currently contains three small kami-dl methods:
-
-- `cancelJob(String id)` -> `DELETE /jobs/{id}`
-- `retryJob(String id)` -> `POST /jobs/{id}/retry`
+- `getStatus()` -> `GET /status`
+- `addJobs(ids)` -> `POST /queue`
+- `startQueue()` -> `POST /start`
+- `pauseQueue()` -> `POST /pause`
 - `clearFailed()` -> `DELETE /jobs`
+- `cancelJob(id)` -> `DELETE /jobs/{id}`
+- `retryJob(id)` -> `POST /jobs/{id}/retry`
+- `getLogs()` -> `GET /logs`
 
-These are not LANraragi API methods, even though they live in `LanraragiClient`.
+The download panel and downloader logs dialog use this client. The nhentai
+search modal still uses its own local Dio instance for `/search`, `/owned`, and
+`/queue`.
 
-## 6. Models
+## 7. Models
 
-### `Archive` in `lib/models/archive.dart`
+`Archive` is the primary LANraragi archive model. It stores id, title, cover,
+filename, source URL, raw tag string, progress, last-read timestamp, new flag,
+year, and page count. It defensively parses multiple LANraragi key variants,
+derives a `sourceUrl` from a `source:` tag when needed, builds authenticated
+thumbnail URLs from the configured server, exposes `parsedTags`, and uses
+`copyWith()` for progress and metadata updates.
 
-`Archive` is the main server-side content model.
+`OnDeckEntry` lives in `lib/models/on_deck_entry.dart`. It is the local
+"continue reading" model with archive id, title, current page, total pages, and
+updated timestamp. It can be built from JSON or from an `Archive`, and completed
+entries are filtered out by storage and update paths.
 
-It represents one LANraragi archive and contains:
+`LibrarySortOption` maps UI sort choices to LANraragi `sortby` values. It has
+known options for title, date added, common tag namespaces, rating, category,
+and last-read, and it can create namespace-derived options from tag stats.
 
-- `id`
-- `title`
-- `coverUrl`
-- `filename`
-- `sourceUrl`
-- `tags`
-- `progress`
-- `lastReadTime`
-- `isNew`
-- `year`
-- `pageCount`
+## 8. Library Screen
 
-Important derived properties and helpers:
+`lib/screens/library_screen.dart` is the main workspace. It coordinates the
+LANraragi library, categories, search suggestions, On Deck data, random picks,
+archive details, persistent library filters, and the local download panel.
 
-- `isCompleted`: true when `progress >= pageCount`
-- `thumbnailUrl(serverUrl)`: builds `/api/archives/{id}/thumbnail`
-- `parsedTags`: splits the raw comma-separated tag string into trimmed tag values
-- `copyWith(...)`: used when only progress changes
+Important owned state includes:
 
-`Archive.fromJson(...)` is intentionally defensive. It reads several possible key names because LANraragi responses are not assumed to be perfectly stable.
-
-It also derives `sourceUrl` from a `source:` tag if no explicit source field is present.
-
-### `LibrarySortOption` in `lib/models/library_sort_option.dart`
-
-This model represents the possible library sort choices shown in the toolbar.
-
-It contains:
-
-- `id`: internal stable identifier
-- `label`: user-facing name
-- `apiValue`: LANraragi query value
-
-Built-in options include:
-
-- title
-- date
-- group
-- publisher
-- character
-- artist
-- series
-- rating
-- language
-- category
-- lastRead
-
-It also supports namespace-derived sort options from tag stats, so the sort menu can grow based on the data the server exposes.
-
-### `OnDeckEntry`
-
-Already covered in the state section, but conceptually it is the app’s local model for “continue reading” history.
-
-### API-facing helper models in `lanraragi_client.dart`
-
-These are not in `lib/models/`, but they matter architecturally.
-
-#### `ArchiveSearchOptions`
-
-Represents search filters and serializes them into query parameters.
-
-#### `ArchivePage`
-
-Represents one paginated search result page plus pagination metadata.
-
-#### `LanraragiCategory`
-
-Represents a category with:
-
-- `id`
-- `name`
-- `pinned`
-- `search`
-- `archives`
-
-Derived helpers:
-
-- `isDynamic`
-- `isStatic`
-
-Dynamic categories are search-rule based. Static categories are manually managed archive lists.
-
-#### `LanraragiTagStat`
-
-Represents one weighted tag suggestion candidate with:
-
-- `value`
-- `weight`
-
-#### `LanraragiException`
-
-Simple wrapper for human-readable error messages.
-
-## 7. Screens
-
-### Library Screen
-
-`lib/screens/library_screen.dart` is the app’s main workspace and by far the largest screen besides the reader.
-
-It shows:
-
-- the top bar with refresh and desktop window controls
-- the left sidebar or drawer
-- the search box
-- the sort and filter toolbar
-- the archive grid
-- the archive details drawer when an item is selected
-- a left-side download panel overlay when the download control is active
-
-It reads shared state from:
-
-- `SettingsModel`
-- `LibraryState`
-
-It also keeps a large amount of local UI state, including:
-
-- current query text
-- loaded archive items
-- pagination state
-- selected sort and sort order
-- selected category
-- boolean filters
-- selected archive for the details drawer
-- tag suggestion state
-- category caches
-- On Deck message state
-- random pick state
+- current archive list and pagination (`_items`, `_nextStart`, `_hasMore`)
+- search query, active query, tag stats, and suggestions
+- selected category, sort field/order, and boolean filters
+- persisted library history for the back-to-previous-filter button
+- category cache and selected archive category state
+- selected archive and delete/rating/category update flags
+- On Deck sidebar entries and fallback/error messages
+- focus revalidation flags and archive-count cache comparison
 - download panel open state
-- download queue submission and action-in-flight flags
-- downloader reachability and loading flags
-- current download jobs and active progress
 
-Key behaviors:
-
-#### Library loading
-
-- initial load happens after first frame
-- search reload resets the list and loads from page 0
-- scrolling near the bottom triggers `_loadMore()`
-- duplicate archive IDs are filtered out when appending pages
-
-#### Background revalidation
-
-When the desktop window regains focus, the screen waits briefly, checks the server archive count, and reloads in the background only if the count changed. This avoids unnecessary full refreshes every time the user alt-tabs back.
-
-#### Search suggestions
-
-Suggestions are built from two sources:
-
-- weighted tag stats from the server
-- terms extracted from loaded archive titles
-
-The active token is the word around the cursor in the search box. Picking a suggestion rewrites only that token and appends an exact-match suffix `$` plus a comma separator.
-
-#### Sort and filter toolbar
-
-The toolbar lets the user change:
-
-- sort field
-- ascending or descending order
-- static category filter
-- dynamic category filter
-- `new only`
-- `untagged only`
-- `hide completed`
-
-`new only` and `untagged only` are treated as mutually exclusive when toggled from the filter menu.
-
-#### Categories
-
-The screen can:
-
-- create categories
-- edit categories
-- delete categories
-- assign a selected archive to a static category
-- remove a selected archive from a category
-
-After category changes it invalidates `libraryProvider`, which causes the current library view to reload.
-
-#### Archive details drawer
-
-Selecting a cover opens a right-side drawer that shows:
-
-- larger thumbnail
-- title
-- page count
-- current categories
-- action to add to another static category
-- source URL if available
-- tags grouped by namespace
-- `Read` button
-
-Clicking a tag rewrites the search query to that exact tag and reloads the library.
-
-#### On Deck sidebar
-
-The sidebar shows recent in-progress entries.
-
-It tries server-backed On Deck first by asking LANraragi for last-read, incomplete archives. If the app has switched to local fallback mode, it instead shows locally saved `OnDeckEntry` objects.
-
-#### Download panel
-
-The download panel is a `220px` wide left-side overlay owned by `LibraryScreen`.
-
-It uses a local `Dio` client with `http://localhost:8765` as the kami-dl base URL. Opening the panel starts polling every two seconds.
-
-The connection check is `GET /status`. The panel logs the exact health-check URL, uses the status response as the source of the job list and active progress, and shows “Downloader not running” when the status request fails, returns a non-2xx response, or cannot be decoded into the expected status shape.
-
-The panel keeps local state for:
-
-- `_isDownloadPanelOpen`
-- `_isQueueSubmitting`
-- `_isStartActionInFlight`
-- `_isPauseActionInFlight`
-- `_isClearFailedActionInFlight`
-- `_isLoadingDownloadStatus`
-- `_isDownloaderReachable`
-- `_downloadJobs`
-- `_downloadActiveProgress`
-
-The panel callbacks are:
-
-- `_startDownloadQueue()` -> `POST /start`
-- `_pauseDownloadQueue()` -> `POST /pause`
-- `_clearFailedDownloadJobs()` -> `DELETE /jobs`
-- `_cancelDownloadJob(String id)` -> `DELETE /jobs/{id}`
-- `_retryDownloadJob(String id)` -> `POST /jobs/{id}/retry`
-
-The panel header shows “Download” with search and close icons. The job list shows status dots, titles, and per-job cancel or retry actions. The bottom section shows “Clear failed” only when failed jobs exist, plus Start and Pause actions.
-
-#### Random pick
-
-The sidebar also has a random pick action. Instead of opening the reader immediately, it loads the archive into the details drawer so the user can inspect it first.
-
-### Reader Screen
-
-`lib/screens/reader_screen.dart` handles reading a single archive. Because it is the most complex screen, it has its own dedicated section later in this document.
-
-At a high level it:
-
-- loads full archive metadata if needed
-- loads page URLs
-- chooses an initial page
-- shows either paged or continuous reading mode
-- handles keyboard, mouse, trackpad, and touch-style pan/zoom input
-- saves progress and local On Deck state
-- exposes a reader settings popover
-
-### Settings Screen
-
-`lib/screens/settings_screen.dart` is intentionally narrow.
-
-It shows:
-
-- server URL field
-- API key field
-- `Test Connection` button
-- `Save` button
-
-Its flow is:
-
-1. preload current values from `SettingsModel`
-2. allow the user to test by calling `LanraragiClient.getServerInfo()`
-3. refuse to save if the connection test fails
-4. persist settings through `SettingsModel.update(...)`
-5. pop back to the previous screen on success
-
-Important limitation: this screen only edits connection settings. Reader preferences are changed inside the reader popover, not here.
-
-## 8. Reader
-
-The reader is the part of the app with the most moving parts.
-
-### Reader startup
-
-When `ReaderScreen` is created, it:
-
-1. listens for settings changes
-2. applies stored reader preferences once settings finish loading
-3. starts `_loadDocument()`
-4. sets up focus and timers after the first frame
-
-`_loadDocument()` does the real work:
-
-1. gets a `LanraragiClient` from `lanraragiClientProvider`
-2. if the passed-in `Archive` is missing important fields, fetches the full archive from the server
-3. fetches page URLs
-4. resolves the initial page from explicit `initialPage` or saved server progress
-5. builds authenticated `NetworkImage` providers for every page
-6. recreates the page controller and page keys
-7. clears the archive’s `isNew` flag on the server
-8. records an On Deck entry immediately
-9. prefetches nearby pages and syncs the viewport after first layout
-
-The `_reloadToken` protects against stale async loads. If a reload happens mid-request, old results are discarded.
-
-### Continuous mode vs paged mode
-
-The reader supports two layouts.
-
-#### Continuous mode
-
-Continuous mode shows all pages in one vertical list.
-
-Implementation details:
-
-- uses the screen-level `_scrollController`
-- uses `_pageKeys` so the app can scroll to a given page by widget position
-- every page is rendered with `_ReaderPage(..., continuousLayout: true)`
-- fit mode is effectively forced to `fitWidth` in continuous mode
-
-Visible-page tracking is done by measuring each page widget against the viewport center. The page whose center is closest to the viewport center becomes the current page.
-
-#### Paged mode
-
-Paged mode uses a `PageView` where each page is still allowed to scroll vertically if the image is taller than the viewport.
-
-Implementation details:
-
-- uses `_pageController`
-- page swiping is disabled with `NeverScrollableScrollPhysics`
-- actual navigation is handled by custom logic from taps, wheel events, keys, or buttons
-- each page owns its own vertical `ScrollController`
-
-This split is important: page turning and within-page scrolling are different actions.
-
-### Input handling
-
-The reader accepts several forms of input.
-
-#### Keyboard input
-
-Handled in `_handleKeyEvent(...)` on the reader-level `Focus` widget.
-
-Supported keys:
-
-- `ArrowUp` and `ArrowDown`
-  - in continuous mode: scroll the document
-  - in paged mode: scroll within the current page
-- `ArrowLeft` and `ArrowRight`
-  - in paged mode: scroll within the current page
-- `PageUp`
-  - previous page in paged mode
-- `PageDown`
-  - next page in paged mode
-- `A`
-  - previous page in paged mode
-- `D`
-  - next page in paged mode
-- `Space`
-  - next page in paged mode
-  - `Shift + Space` goes to previous page
-- `M`
-  - toggle controls visibility
-- `F`
-  - toggle fullscreen on supported desktop platforms
-- `Escape`
-  - dismiss end-of-archive card if open
-  - else close the reader settings popover if open
-  - else exit fullscreen if active
-  - else leave the reader
-
-#### Mouse wheel
-
-In continuous mode:
-
-- wheel scroll moves vertically
-- `Ctrl + wheel` changes zoom
-- desktop platforms use custom animated wheel scrolling instead of default list scrolling
-
-In paged mode:
-
-- wheel first scrolls inside the current page
-- when the user pushes against the top or bottom edge twice, it turns the page
-
-That edge behavior is driven by `_armedWheelEdge`. The first push arms the edge. The second push in the same direction triggers page navigation.
-
-There is also a short cooldown so wheel input cannot turn multiple pages too quickly.
-
-#### Trackpad and pan/zoom gestures
-
-Trackpad-style events are treated differently from normal wheel events.
-
-- `PointerPanZoomUpdateEvent` is used for trackpad-like pan input
-- vertical delta is normalized by device pixel ratio
-- `_trackpadPanSensitivity` reduces overly aggressive movement
-- `Ctrl + pan/zoom` changes zoom instead of scrolling
-
-In paged mode, trackpad vertical movement scrolls within the current page rather than turning pages immediately.
-
-#### Tap and click zones
-
-In paged mode, `_handlePagedViewportTap(...)` splits the screen into three horizontal zones:
-
-- left third: previous page
-- middle third: toggle controls
-- right third: next page
-
-If the image is zoomed in, page-turn taps are suppressed and only the middle zone toggles controls. This avoids accidental page turns while inspecting a zoomed page.
-
-#### Double tap
-
-Double tap resets zoom back to `1.0` on reader pages where zoom is enabled.
-
-### Scroll controllers and viewport sync
-
-The reader uses two levels of scrolling.
-
-#### Screen-level scroll controller
-
-`_scrollController` belongs to `ReaderScreen` and is only for continuous mode.
-
-It is responsible for:
-
-- document scrolling
-- jumping to a given page when mode changes
-- determining which page is currently visible
-
-#### Per-page scroll controllers
-
-Each `_ReaderPageState` owns `_verticalScrollController`.
-
-This is only meaningful in paged mode and is responsible for:
-
-- moving within a tall page
-- detecting when the user has reached an edge
-- resetting the scroll position when changing pages
-
-### Page-turn logic
-
-Paged navigation is directional rather than index-based from the user’s perspective.
-
-`_goReadingForward(...)` and `_goReadingBackward(...)` account for `rightToLeft` by flipping whether page index increases or decreases.
-
-When turning pages in paged mode, the reader also prepares a scroll reset anchor:
-
-- moving forward resets the next page to the top
-- moving backward resets the target page to the bottom
-
-This matters for right-to-left reading, where “previous” and “next” are not the same as lower and higher page numbers.
-
-### Zoom behavior
-
-Zoom is a shared reader-level value: `_zoomLevel`.
-
-That means:
-
-- zoom is not stored separately for each page
-- zoom changes apply to the active reader mode consistently
-- when switching between continuous and paged mode, the reader resets zoom back to `1.0`
-
-This matches the repository note that paged zoom is controlled at the reader level rather than continuously synchronized per page.
-
-Zoom controls exist in the bottom bar and also respond to `Ctrl + wheel` or `Ctrl + trackpad pan/zoom`.
-
-The current zoom is clamped between `0.3` and `5.0`.
-
-### Fit modes
-
-The reader supports four fit modes:
-
-- `contain`
-- `fitWidth`
-- `fitHeight`
-- `originalSize`
-
-These are used by `_ReaderPageState._resolveImageLayout(...)` to calculate the base image size before zoom is applied.
-
-In continuous mode the reader effectively uses `fitWidth` regardless of the saved fit mode, because the layout is a vertical scrolling document.
-
-### Controls visibility
-
-The reader has top and bottom chrome.
-
-State involved:
-
-- `_isControlsVisible`
-- `_autoHideChrome`
-- `_showSettingsPopover`
-- `_isHoveringControls`
-
-Behavior:
-
-- controls start visible
-- if auto-hide is enabled, a timer hides them after a short delay
-- hovering the control area prevents hiding
-- opening the settings popover forces controls visible
-- tapping the center area or pressing `M` toggles visibility
-
-### Cursor hiding
-
-Desktop cursor visibility is tracked separately with:
-
-- `_cursorVisible`
-- `_cursorHideTimer`
-
-Moving the pointer or clicking makes the cursor visible again and restarts the hide timer. After a delay, the `MouseRegion` switches to `SystemMouseCursors.none`.
-
-### Fullscreen
-
-Fullscreen is supported only on desktop platforms that support `window_manager` fullscreen APIs.
-
-The reader:
-
-- loads the stored fullscreen preference on startup
-- listens for real fullscreen enter and leave events
-- updates the saved preference whenever fullscreen changes
-
-### Progress sync
-
-Whenever the current page changes, `_setCurrentPage(...)` does three things:
-
-1. updates the current page state
-2. records a local On Deck entry
-3. queues a progress sync to the server
-
-Progress sync is debounced with `_progressSyncTimer`, so rapid scrolling or repeated page turns do not spam the API.
-
-On success:
-
-- `LibraryState` is updated so the library reflects the new progress
-- `useLocalOnDeckFallback` is set to `false`
-
-On failure:
-
-- if the error message suggests server-side progress tracking is disabled, the app switches to local On Deck fallback mode
-- the user sees a one-time snack bar explaining that server-side progress tracking is disabled
-
-### End-of-archive and beginning-of-archive card
-
-When the user tries to go past the first or last page in paged mode, the reader does not immediately leave.
-
-Instead it uses a two-step boundary flow:
-
-1. the first boundary attempt arms the boundary
-2. a repeated attempt, or a wheel-confirmed edge action, shows `_ArchiveBoundaryCard`
-
-The card:
-
-- shows archive thumbnail and title
-- explains that the beginning or end has been reached
-- offers `Back to Library`
-- offers `Dismiss`
-
-This is the app’s “end-of-archive card.”
-
-## 9. Widgets
-
-### `CoverCard` in `lib/widgets/cover_card.dart`
-
-This is the main reusable archive tile used in the library grid.
-
-It provides:
-
-- a 2:3 card shape
-- archive thumbnail
-- title overlay
-- page count badge
-- “Read” badge for completed archives
-- click handling
-
-Completed archives are visually dimmed by lowering thumbnail opacity.
-
-### `ArchiveThumbnail` in `lib/widgets/cover_card.dart`
-
-This widget builds the actual authenticated thumbnail image.
-
-It:
-
-- asks `Archive.thumbnailUrl(...)` for the URL
-- sends auth headers from `SettingsModel`
-- uses `Image.network`
-- shows a plain fallback surface while loading or on error
-
-Important detail: the stored `cropThumbnails` setting is currently not used here. The widget always defaults to `BoxFit.cover` unless another fit is passed explicitly.
-
-### Reader private widgets
-
-Most reader UI pieces are private widgets inside `reader_screen.dart`, including:
-
-- `_ReaderPage`
-- `_ArchiveBoundaryCard`
-- `_ReaderSettingsPopover`
-- `_ReaderZoomControl`
-- `_ReaderBarButton`
-
-These are only reusable inside the reader, but they matter because they divide the very large screen into manageable chunks.
-
-### Library private widgets
-
-`library_screen.dart` also contains many private UI helpers such as:
-
-- `_LibrarySidebar`
-- `_TopBar`
-- `_ArchiveDetailsDrawer`
-- `_CategoryFilterMenu`
-- `_FiltersMenuButton`
-- `_LibrarySearchField`
-- `_LibrarySuggestionList`
-
-They are mostly view-only wrappers around the screen’s local state and callbacks.
-
-### Theme
-
-`lib/widgets/theme.dart` defines `AppTheme.theme`, the app’s global theme.
-
-Despite the name, the accent color is currently a bright cyan.
-
-The theme sets:
-
-- dark palette colors
-- text styles using Google Fonts Inter
-- input, chip, button, app bar, menu, and scrollbar theming
-- consistent click cursors for interactive controls
-
-## 10. Navigation
-
-Navigation is simple and fully imperative.
-
-The app does not currently use `go_router`, even though it exists in `pubspec.yaml`.
-
-Current navigation paths are:
+The library load flow is:
+
+1. Apply persisted library preferences once settings have loaded.
+2. Load categories, On Deck, and the first page when settings are valid.
+3. Use `fetchArchivePage()` for initial loads and infinite scroll.
+4. Deduplicate appended archive IDs.
+5. Mirror results into `LibraryState`.
+6. Prefetch the first few thumbnails on desktop.
+
+When the desktop window regains focus, the screen debounces revalidation, checks
+`getArchiveCount()`, and only background-refreshes visible data when the server
+count changed.
+
+Search suggestions combine LANraragi tag stats with title-derived suggestions
+from loaded items. Selecting a suggestion rewrites the active query token and
+appends an exact-match `$` suffix.
+
+Category management supports create, edit, delete, assign selected archive to a
+static category, and remove selected archive from a category. Dynamic categories
+are filterable but not assignment targets.
+
+The details drawer workflow supports:
+
+- selecting an archive
+- loading its static categories
+- reading it in `ReaderScreen`
+- deleting it from LANraragi
+- toggling a star rating by replacing `rating:` tags
+- adding/removing static categories
+- filtering by clicked tags
+- opening source URLs
+
+On Deck prefers LANraragi last-read search data. If reader progress sync fails
+in a way that suggests the LANraragi progress feature is disabled, the app
+switches to local fallback and the sidebar displays persisted `OnDeckEntry`
+data.
+
+## 9. Reader Screen
+
+`lib/screens/reader_screen.dart` handles archive reading. It supports paged and
+continuous modes, keyboard/mouse/trackpad input, zoom, fullscreen, local and
+server progress sync, boundary actions, and reader preferences.
+
+Reader startup:
+
+1. Apply stored reader preferences when settings finish loading.
+2. Fetch full archive metadata if the passed archive is incomplete.
+3. Load page URLs, preferring OPDS URLs when page count is known.
+4. Resolve the initial page from explicit input or saved progress.
+5. Build authenticated `NetworkImage` providers.
+6. Create page keys and page controller state.
+7. Clear the LANraragi `isnew` flag.
+8. Record an On Deck entry.
+9. Prefetch nearby pages and sync viewport position.
+
+The `_reloadToken` prevents stale async document loads from mutating state after
+a reload.
+
+Paged mode uses a non-scrollable `PageView`; page turns are driven manually by
+keys, taps, wheel-edge confirmation, and reader buttons. Each `_ReaderPageState`
+owns its own vertical `ScrollController` so tall pages can scroll before page
+navigation occurs.
+
+Continuous mode renders all pages in a vertical list using the screen-level
+`_scrollController`. Visible-page tracking measures page widget positions
+against the viewport center.
+
+The reader input model includes:
+
+- arrow keys for page or document scrolling
+- `PageUp`, `PageDown`, `A`, `D`, `Space`, and `Shift+Space` for paged
+  navigation
+- `M` for chrome visibility, `F` for fullscreen, and `Escape` for popover,
+  fullscreen, boundary-card, or reader exit behavior
+- mouse wheel scrolling with edge-armed page turns in paged mode
+- `Ctrl + wheel` or `Ctrl + pan/zoom` zooming
+- trackpad pan/zoom normalization
+- left/middle/right tap zones in paged mode
+- double-tap zoom reset inside reader pages
+
+Reader progress is debounced before calling `updateArchiveProgress()`. On
+success, `LibraryState` is updated and local On Deck fallback is disabled. On
+failure that looks like unsupported server progress, `SettingsModel` enables
+local fallback and the user gets a one-time snack bar.
+
+At archive boundaries, repeated attempts to move past the first or last page
+show `_ArchiveBoundaryCard`. That card can return to the library, dismiss, rate
+the archive, or add it to a static category.
+
+Reader-private widgets include `_ReaderPage`, `_ReaderSettingsPopover`,
+`_ReaderZoomControl`, `_ReaderBarButton`, `_ArchiveBoundaryCard`,
+`_ArchiveRatingRow`, and `_BoundaryCategoryMenuButton`.
+
+## 10. Settings Screen
+
+`lib/screens/settings_screen.dart` edits the connection and downloader launch
+settings:
+
+- LANraragi server URL
+- LANraragi API key
+- local content folder
+- optional nhentai API key
+
+The screen preloads values from `settingsProvider`, uses `file_picker` for the
+content folder, can obscure both API fields, tests the LANraragi connection with
+`LanraragiClient.getServerInfo()`, refuses to save when the connection test
+fails, and persists through `SettingsModel.update()`.
+
+Reader and library preferences are not edited here. They are changed from their
+own UI surfaces and persisted through `SettingsModel`.
+
+## 11. Widget Layer
+
+Reusable widgets in `lib/widgets/` are real ownership boundaries now, not just
+small visual helpers.
+
+- `WindowControls` shows custom minimize/maximize/close controls on desktop.
+  Close calls `closeApp()`.
+- `AppTheme` defines the global dark theme, Inter typography, cyan accent,
+  input/chip/menu/button/scrollbar styling, and click cursors.
+- `CoverCard` renders library archive tiles. `ArchiveThumbnail` builds
+  authenticated thumbnail requests from `SettingsModel`.
+- `LibrarySidebar` renders expanded and compact sidebar variants, app branding,
+  random-pick action, settings action, and On Deck entries.
+- `DownloadPanel` owns local downloader polling, queue controls, failed-job
+  cleanup, cancel/retry actions, and the button that opens nhentai search.
+- `NhentaiSearchModal` searches the local `kami-dl` `/search` endpoint, loads
+  `/owned` IDs, filters owned results, supports sort and pagination, lets users
+  select galleries, and queues selected or visible unowned IDs through `/queue`.
+- `ArchiveDetailsDrawer` renders the selected archive details surface, grouped
+  tags, source link, star rating, category chips, add-to-category menu, delete
+  action, and read action.
+
+`library_screen.dart` still contains private widgets for toolbar menus, search
+field and suggestions, empty/error/unconfigured states, dialogs, downloader logs,
+top bar, and hover buttons.
+
+## 12. Flutter Navigation
+
+Navigation is fully imperative:
 
 - app launch -> `LibraryScreen`
-- library -> settings via `Navigator.push(MaterialPageRoute(...))`
-- library/details or On Deck -> reader via `Navigator.push(MaterialPageRoute(...))`
-- reader exit -> `Navigator.pop()` if possible
+- library settings button -> `SettingsScreen`
+- archive details or On Deck entry -> `ReaderScreen`
+- reader/library back actions -> `Navigator.pop()`
 
-There is no deep linking, no named routes, and no dedicated navigation layer.
+There is no router layer, no deep linking, and no named route registry.
 
-This keeps the app easy to reason about, but it also means navigation concerns are spread across the screens themselves.
+## 13. Go Downloader Layout
 
-## 11. Settings
+The Go service is a small local HTTP server:
 
-Settings are split between connection settings, reader preferences, and local fallback data.
+- `kami-dl/main.go`: flags, logging ring buffer, output folder prep, stale
+  `*.tmp.cbz` cleanup, manager startup, library scan, chi router, and graceful
+  shutdown.
+- `internal/api/`: chi router, CORS restriction to localhost origins, JSON/SSE
+  handlers.
+- `internal/downloader/`: queue manager, gallery workers, page workers,
+  cancellation, retry, status snapshots, progress subscribers, and job routes.
+- `internal/nhentai/`: API/search/thumbnail/page-download client and nhentai
+  response models.
+- `internal/builder/`: library scanner, ComicInfo metadata generation, CBZ
+  creation, verification, and atomic-ish move into the output folder.
+- `internal/models/`: JSON-facing job and progress structs.
 
-### Where settings are stored
+The service listens only on `127.0.0.1:8765`. Its CORS middleware accepts
+browser origins only from `localhost` or `127.0.0.1`.
 
-In `SettingsStorageService`:
+## 14. Downloader API
 
-- `SharedPreferences`
-  - server URL
-  - local content folder path
-  - nhentai API key
-  - thumbnail crop flag
-  - reader fit mode
-  - continuous scroll preference
-  - right-to-left preference
-  - auto-hide controls preference
-  - fullscreen preference
-  - local On Deck entries
-  - local On Deck fallback enabled flag
-- `FlutterSecureStorage`
-  - API key
+`internal/api/router.go` registers:
 
-There is also a migration path that moves a legacy API key out of shared preferences into secure storage.
+- `POST /queue`
+- `POST /start`
+- `POST /pause`
+- `GET /search`
+- `GET /thumbnail`
+- `GET /owned`
+- `GET /jobs`
+- `DELETE /jobs`
+- `GET /status`
+- `GET /progress`
+- `GET /logs`
+- `DELETE /jobs/{id}`
+- `POST /jobs/{id}/retry`
 
-### Current settings and effects
+`/queue` accepts numeric gallery IDs only, dedupes and sorts them, and creates
+pending jobs. `/start` schedules pending jobs onto the manager queue. `/pause`
+cancels active downloads and drains queued IDs back to pending. `/status`
+returns counts, jobs, total job count, and current progress. `/progress` streams
+progress as server-sent events and sends keepalives. `/logs` returns the recent
+ring buffer from `main.go`.
 
-#### Server URL
+`/search` and `/thumbnail` proxy nhentai search and thumbnail fetching through
+the manager/client. `/owned` exposes the scanned and newly downloaded gallery ID
+set so the search modal can hide already-owned items.
 
-- edited in `SettingsScreen`
-- determines the LANraragi base URL for all network requests
+## 15. Downloader Internals
 
-#### API key
+`downloader.Manager` keeps separate mutex-protected state for jobs/progress and
+owned gallery IDs. It uses:
 
-- edited in `SettingsScreen`
-- used to build bearer auth headers for every authenticated request
+- `galleryWorkers = 3` concurrent gallery workers
+- `pageWorkers = 10` concurrent page download workers
+- `scheduledIDs` to avoid enqueueing the same pending job repeatedly
+- `currentCancels` to cancel active gallery downloads
+- progress subscribers for SSE clients
 
-#### Content folder path
+The normal gallery flow is:
 
-- edited in `SettingsScreen`
-- used by `main.dart` when starting `kami-dl.exe`
+1. A pending ID is scheduled by `StartPending()`.
+2. A gallery worker marks it downloading and publishes preparing progress.
+3. `nhentai.Client.FetchGallery()` loads metadata with retry handling for 429s.
+4. `builder.HasGallery()` checks whether `<id>.cbz` already exists.
+5. If duplicate, the ID is marked owned and the job is removed.
+6. Otherwise pages download into a temporary directory with retrying page
+   workers.
+7. The builder creates a CBZ with page files and `ComicInfo.xml`.
+8. The CBZ is verified and moved to the library folder as `<id>.cbz`.
+9. The ID is marked owned, the job is removed, and final progress is published.
 
-#### nhentai API key
+Failed jobs remain in the job map with their error message until retried,
+cancelled, or cleared by `DELETE /jobs`. Completed and duplicate jobs are
+removed from the job list but still affect the owned set.
 
-- edited in `SettingsScreen`
-- passed to `kami-dl.exe` when the local downloader is started
+The nhentai client uses a custom user-agent, optional `Authorization: Key ...`,
+metadata and page timeouts, retry/backoff for metadata 429s, path extension
+fallbacks, and concurrent mirror racing across `i1` through `i7` image hosts.
 
-#### `readerFitMode`
+The builder writes stored ZIP entries, includes `ComicInfo.xml`, naturally sorts
+page files, verifies the CBZ by opening it, and falls back to copy/remove when
+rename across filesystems fails.
 
-- changed in the reader settings popover
-- changes how each page is sized in paged mode
+## 16. Practical Map
 
-#### `readerContinuousScroll`
+Common change points:
 
-- changed in the reader settings popover
-- switches between vertical document mode and paged mode
+- library search, filters, history, categories, random picks, selected archive
+  state -> `lib/screens/library_screen.dart`
+- archive details visual surface -> `lib/widgets/archive_details_drawer.dart`
+- sidebar and On Deck presentation -> `lib/widgets/library_sidebar.dart`
+- local downloader panel -> `lib/widgets/download_panel.dart`
+- nhentai search modal -> `lib/widgets/nhentai_search_modal.dart`
+- reader input, rendering, fullscreen, progress sync, boundary actions ->
+  `lib/screens/reader_screen.dart`
+- LANraragi endpoints or response normalization -> `lib/api/lanraragi_client.dart`
+- downloader HTTP client -> `lib/api/kami_dl_client.dart`
+- persistent settings -> `lib/providers/settings_provider.dart` and
+  `lib/services/settings_storage_service.dart`
+- local downloader queue/search/download/build logic -> `kami-dl/internal/`
 
-#### `readerRightToLeft`
-
-- changed in the reader settings popover
-- reverses page direction logic in paged mode
-
-#### `readerAutoHideChrome`
-
-- changed in the reader settings popover
-- determines whether controls disappear after inactivity
-
-#### `readerFullscreen`
-
-- changed by reader fullscreen actions and window fullscreen events
-- used to restore preferred fullscreen state when opening the reader on desktop
-
-#### `onDeckEntries`
-
-- updated while reading
-- cached locally as a fallback recent-reading list
-
-#### `useLocalOnDeckFallback`
-
-- toggled automatically by reader progress-sync success or failure
-- when true, the library sidebar stops trying to fetch On Deck from the server and uses local entries instead
-
-#### `cropThumbnails`
-
-- persisted in settings storage
-- currently not exposed in the visible UI
-- currently not applied in thumbnail rendering
-
-So this is best thought of as dormant state, not an active feature.
-
-## Practical Summary
-
-If you need to change a part of the app, the fastest way to find the right file is usually:
-
-- library browsing, filters, categories, details drawer, On Deck, random pick, download panel -> `lib/screens/library_screen.dart`
-- reader controls, paging, zoom, fullscreen, progress sync -> `lib/screens/reader_screen.dart`
-- LANraragi endpoints or auth behavior -> `lib/api/lanraragi_client.dart`
-- local downloader endpoints and queue behavior -> `kami-dl/internal/api/` and `kami-dl/internal/downloader/`
-- archive data shape -> `lib/models/archive.dart`
-- persisted settings and local fallback data -> `lib/providers/settings_provider.dart` and `lib/services/settings_storage_service.dart`
-- app startup and desktop window behavior -> `lib/main.dart`
-
-The most important architectural idea is that the app is small, direct, and screen-driven. Shared state exists, but most behavior still lives close to the screen that owns it. If you keep that in mind, the codebase is much easier to explain and modify.
+The most important architectural fact is that the app is direct and
+workflow-oriented. `LibraryScreen` and `ReaderScreen` coordinate most behavior,
+while API clients, providers, models, and extracted widgets keep the repeated
+edges manageable.

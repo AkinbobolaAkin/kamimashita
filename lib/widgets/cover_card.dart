@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/archive.dart';
 import '../providers/settings_provider.dart';
@@ -138,7 +139,7 @@ class CoverCard extends StatelessWidget {
   }
 }
 
-class ArchiveThumbnail extends StatelessWidget {
+class ArchiveThumbnail extends ConsumerWidget {
   const ArchiveThumbnail({
     super.key,
     required this.archive,
@@ -149,8 +150,8 @@ class ArchiveThumbnail extends StatelessWidget {
   final BoxFit fit;
 
   @override
-  Widget build(BuildContext context) {
-    final settings = SettingsModel.instance;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
     final thumbnailUrl = archive.thumbnailUrl(settings.serverUrl);
     if (thumbnailUrl == null) {
       return const ColoredBox(color: AppTheme.surfaceRaised);

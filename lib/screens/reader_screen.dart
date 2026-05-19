@@ -77,6 +77,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final FocusNode _readerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _scrollViewportKey = GlobalKey();
+  late final ProviderSubscription<SettingsModel> _settingsSubscription;
   PageController? _pageController;
   Timer? _chromeHideTimer;
   Timer? _cursorHideTimer;
@@ -124,6 +125,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Archive get _currentArchive => _readerArchive ?? widget.archive;
 
+  SettingsModel get _settings => ref.read(settingsProvider);
+
   List<LanraragiCategory> get _boundaryAddableStaticCategories {
     final archiveCategoryIds = _boundaryArchiveCategoryIds;
     return _boundaryStaticCategories
@@ -137,7 +140,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (_supportsWindowFullscreen) {
       windowManager.addListener(this);
     }
-    SettingsModel.instance.addListener(_handleSettingsChanged);
+    _settingsSubscription = ref.listenManual<SettingsModel>(settingsProvider, (
+      previous,
+      next,
+    ) {
+      _handleSettingsChanged();
+    });
     _applyStoredPreferencesIfReady();
     _documentFuture = _loadDocument();
     _scrollController.addListener(_scheduleVisiblePageUpdate);
@@ -159,7 +167,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (_supportsWindowFullscreen) {
       windowManager.removeListener(this);
     }
-    SettingsModel.instance.removeListener(_handleSettingsChanged);
+    _settingsSubscription.close();
     _pageController?.dispose();
     _scrollController.removeListener(_scheduleVisiblePageUpdate);
     _scrollController.dispose();
@@ -175,7 +183,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _isFullscreen = true;
     });
-    unawaited(SettingsModel.instance.updateReaderPreferences(fullscreen: true));
+    unawaited(_settings.updateReaderPreferences(fullscreen: true));
   }
 
   @override
@@ -187,7 +195,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _isFullscreen = false;
     });
     unawaited(
-      SettingsModel.instance.updateReaderPreferences(fullscreen: false),
+      _settings.updateReaderPreferences(fullscreen: false),
     );
   }
 
@@ -196,7 +204,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _applyStoredPreferencesIfReady() {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (_didApplyStoredPreferences || !settings.isLoaded) {
       return;
     }
@@ -285,7 +293,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       pageUrls.length,
     );
     final headers = Map<String, String>.unmodifiable(
-      SettingsModel.instance.authHeader(),
+      _settings.authHeader(),
     );
     final imageProviders = <String, ImageProvider<Object>>{
       for (var index = 0; index < pageUrls.length; index += 1)
@@ -373,7 +381,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           totalPages: totalPages,
         );
     unawaited(
-      SettingsModel.instance.upsertOnDeckEntry(
+      _settings.upsertOnDeckEntry(
         archiveId: widget.archive.id,
         title: title,
         currentPage: currentPage,
@@ -553,7 +561,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _zoomLevel = clamped;
     });
     unawaited(
-      SettingsModel.instance.updateReaderPreferences(zoomLevel: clamped),
+      _settings.updateReaderPreferences(zoomLevel: clamped),
     );
   }
 
@@ -942,7 +950,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _zoomLevel = resetZoomLevel;
     });
     unawaited(
-      SettingsModel.instance.updateReaderPreferences(
+      _settings.updateReaderPreferences(
         continuousScroll: value,
         zoomLevel: resetZoomLevel,
       ),
@@ -1075,7 +1083,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             ref
                 .read(libraryStateProvider)
                 .updateArchiveProgress(archiveId, queuedPage + 1);
-            return SettingsModel.instance.setUseLocalOnDeckFallback(false);
+            return _settings.setUseLocalOnDeckFallback(false);
           })
           .catchError((error) {
             _handleProgressSyncFailure(error);
@@ -1087,7 +1095,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final message = error.toString().toLowerCase();
     if (message.contains('progress tracking is disabled') ||
         message.contains('server-side progress tracking is disabled')) {
-      unawaited(SettingsModel.instance.setUseLocalOnDeckFallback(true));
+      unawaited(_settings.setUseLocalOnDeckFallback(true));
       if (_progressSyncUnsupportedNotified || !mounted) {
         return;
       }
@@ -1107,7 +1115,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
 
-    final headers = SettingsModel.instance.authHeader();
+    final headers = _settings.authHeader();
     final start = (pageIndex - 2).clamp(0, _pageUrls.length - 1);
     final end = (pageIndex + 2).clamp(0, _pageUrls.length - 1);
     for (var index = start; index <= end; index += 1) {
@@ -1192,7 +1200,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _isFullscreen = nextValue;
     });
     unawaited(
-      SettingsModel.instance.updateReaderPreferences(fullscreen: nextValue),
+      _settings.updateReaderPreferences(fullscreen: nextValue),
     );
   }
 
@@ -1354,7 +1362,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   @override
   Widget build(BuildContext context) {
-    final headers = SettingsModel.instance.authHeader();
+    final headers = _settings.authHeader();
     final theme = Theme.of(context);
 
     return PopScope<void>(
@@ -1901,7 +1909,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _zoomLevel = resetZoomLevel;
                                   });
                                   unawaited(
-                                    SettingsModel.instance
+                                    _settings
                                         .updateReaderPreferences(
                                           fitMode: mode.name,
                                           zoomLevel: resetZoomLevel,
@@ -1914,7 +1922,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _rightToLeft = value;
                                   });
                                   unawaited(
-                                    SettingsModel.instance
+                                    _settings
                                         .updateReaderPreferences(
                                           rightToLeft: value,
                                         ),
@@ -1925,7 +1933,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _autoHideChrome = value;
                                   });
                                   unawaited(
-                                    SettingsModel.instance
+                                    _settings
                                         .updateReaderPreferences(
                                           autoHideChrome: value,
                                         ),

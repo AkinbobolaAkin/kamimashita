@@ -33,7 +33,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    final s = SettingsModel.instance;
+    final s = ref.read(settingsProvider);
     _urlController.text = s.serverUrl;
     _apiController.text = s.apiKey;
     _contentFolderController.text = s.contentFolderPath;
@@ -90,7 +90,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     });
 
     try {
-      await SettingsModel.instance.update(
+      await ref.read(settingsProvider).update(
         serverUrl: serverUrl,
         apiKey: apiKey,
         contentFolderPath: contentFolderPath,
