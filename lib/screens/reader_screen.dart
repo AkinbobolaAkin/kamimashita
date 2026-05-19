@@ -224,7 +224,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _chromeHideTimer?.cancel();
       }
     });
-
   }
 
   ReaderFitMode _readerFitModeFromStorage(String value) {
@@ -1371,227 +1370,397 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         onHover: _handleReaderHover,
         child: SelectionContainer.disabled(
           child: Scaffold(
-          backgroundColor: Colors.black,
-          body: FutureBuilder<_ReaderDocument>(
-            future: _documentFuture,
-            builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
+            backgroundColor: Colors.black,
+            body: FutureBuilder<_ReaderDocument>(
+              future: _documentFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-            if (snapshot.hasError &&
-                snapshot.error is _StaleReaderLoadException) {
-              return const SizedBox.shrink();
-            }
+                if (snapshot.hasError &&
+                    snapshot.error is _StaleReaderLoadException) {
+                  return const SizedBox.shrink();
+                }
 
-            if (snapshot.hasError) {
-              final message = snapshot.error.toString().replaceFirst(
-                'LanraragiException: ',
-                '',
-              );
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.chrome_reader_mode_outlined,
-                        color: Colors.white54,
-                        size: 42,
+                if (snapshot.hasError) {
+                  final message = snapshot.error.toString().replaceFirst(
+                    'LanraragiException: ',
+                    '',
+                  );
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.chrome_reader_mode_outlined,
+                            color: Colors.white54,
+                            size: 42,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            message,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyLarge,
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: _retry,
+                            child: const Text('Retry'),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        message,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyLarge,
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: _retry,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
+                    ),
+                  );
+                }
 
-            final document = snapshot.data!;
-            final pageCount = document.pageUrls.length;
-            final controlsVisible = _isControlsVisible || _showSettingsPopover;
-            final archiveBoundaryVisible = _visibleArchiveBoundary != null;
-            final pageController =
-                _pageController ??
-                PageController(initialPage: document.initialPage);
+                final document = snapshot.data!;
+                final pageCount = document.pageUrls.length;
+                final controlsVisible =
+                    _isControlsVisible || _showSettingsPopover;
+                final archiveBoundaryVisible = _visibleArchiveBoundary != null;
+                final pageController =
+                    _pageController ??
+                    PageController(initialPage: document.initialPage);
 
-            return Focus(
-              focusNode: _readerFocusNode,
-              autofocus: true,
-              onKeyEvent: (node, event) => _handleKeyEvent(event, document),
-              child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: _handleReaderPointerDown,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: ColoredBox(
-                          color: Colors.black,
-                          child: _continuousScroll
-                              ? NotificationListener<ScrollNotification>(
-                                  onNotification: (notification) {
-                                    if (notification
-                                            is ScrollUpdateNotification ||
-                                        notification is ScrollEndNotification) {
-                                      _scheduleVisiblePageUpdate();
-                                    }
-                                    return false;
-                                  },
-                                  child: Listener(
-                                    behavior: HitTestBehavior.opaque,
-                                    onPointerSignal:
-                                        _handleContinuousPointerSignal,
-                                    onPointerPanZoomUpdate:
-                                        _handleContinuousPanZoomUpdate,
-                                    child: Container(
-                                      key: _scrollViewportKey,
-                                      child: _Scrollbarless(
-                                        child: ListView.builder(
-                                          key: ValueKey('scroll-$_reloadToken'),
-                                          controller: _scrollController,
-                                          physics:
-                                              _usesCustomContinuousPointerScrolling
-                                              ? const NeverScrollableScrollPhysics()
-                                              : null,
-                                          cacheExtent:
-                                              MediaQuery.sizeOf(
-                                                context,
-                                              ).height *
-                                              1.5,
-                                          itemCount: pageCount,
-                                          itemBuilder: (context, index) {
-                                            return KeyedSubtree(
-                                              key: _pageKeys[index],
-                                              child: _ReaderPage(
-                                                imageProvider:
-                                                    _pageImageProvider(
-                                                      document.archive.id,
-                                                      index + 1,
-                                                      document.pageUrls[index],
-                                                      headers,
-                                                    ),
-                                                pageNumber: index + 1,
-                                                fitMode: ReaderFitMode.fitWidth,
-                                                zoomEnabled: true,
-                                                zoomLevel: _zoomLevel,
-                                                continuousLayout: true,
-                                                onZoomLevelChanged:
-                                                    _setZoomLevel,
-                                                onDoubleTap:
-                                                    _toggleFullscreen,
-                                                onInteraction:
-                                                    _handleReaderToggleControlsTap,
-                                                onRetryRequested: _retry,
+                return Focus(
+                  focusNode: _readerFocusNode,
+                  autofocus: true,
+                  onKeyEvent: (node, event) => _handleKeyEvent(event, document),
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _handleReaderPointerDown,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ColoredBox(
+                            color: Colors.black,
+                            child: _continuousScroll
+                                ? NotificationListener<ScrollNotification>(
+                                    onNotification: (notification) {
+                                      if (notification
+                                              is ScrollUpdateNotification ||
+                                          notification
+                                              is ScrollEndNotification) {
+                                        _scheduleVisiblePageUpdate();
+                                      }
+                                      return false;
+                                    },
+                                    child: Listener(
+                                      behavior: HitTestBehavior.opaque,
+                                      onPointerSignal:
+                                          _handleContinuousPointerSignal,
+                                      onPointerPanZoomUpdate:
+                                          _handleContinuousPanZoomUpdate,
+                                      child: Container(
+                                        key: _scrollViewportKey,
+                                        child: _Scrollbarless(
+                                          child: ListView.builder(
+                                            key: ValueKey(
+                                              'scroll-$_reloadToken',
+                                            ),
+                                            controller: _scrollController,
+                                            physics:
+                                                _usesCustomContinuousPointerScrolling
+                                                ? const NeverScrollableScrollPhysics()
+                                                : null,
+                                            cacheExtent:
+                                                MediaQuery.sizeOf(
+                                                  context,
+                                                ).height *
+                                                1.5,
+                                            itemCount: pageCount,
+                                            itemBuilder: (context, index) {
+                                              return KeyedSubtree(
+                                                key: _pageKeys[index],
+                                                child: _ReaderPage(
+                                                  imageProvider:
+                                                      _pageImageProvider(
+                                                        document.archive.id,
+                                                        index + 1,
+                                                        document
+                                                            .pageUrls[index],
+                                                        headers,
+                                                      ),
+                                                  pageNumber: index + 1,
+                                                  fitMode:
+                                                      ReaderFitMode.fitWidth,
+                                                  zoomEnabled: true,
+                                                  zoomLevel: _zoomLevel,
+                                                  continuousLayout: true,
+                                                  onZoomLevelChanged:
+                                                      _setZoomLevel,
+                                                  onDoubleTap:
+                                                      _toggleFullscreen,
+                                                  onInteraction:
+                                                      _handleReaderToggleControlsTap,
+                                                  onRetryRequested: _retry,
+                                                  mouseCursor: _activeCursor(
+                                                    SystemMouseCursors.click,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : PageView.builder(
+                                    key: ValueKey(
+                                      'pageview-$_reloadToken-$_rightToLeft',
+                                    ),
+                                    controller: pageController,
+                                    allowImplicitScrolling: true,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    reverse: _rightToLeft,
+                                    itemCount: pageCount,
+                                    onPageChanged: (index) {
+                                      _setCurrentPage(
+                                        index,
+                                        document.archive.id,
+                                      );
+                                    },
+                                    itemBuilder: (context, index) {
+                                      return _ReaderPage(
+                                        key: _pagedPageStateKeys[index],
+                                        imageProvider: _pageImageProvider(
+                                          document.archive.id,
+                                          index + 1,
+                                          document.pageUrls[index],
+                                          headers,
+                                        ),
+                                        pageNumber: index + 1,
+                                        fitMode: _fitMode,
+                                        zoomEnabled: true,
+                                        zoomLevel: _zoomLevel,
+                                        keepWarm:
+                                            (index - _currentPage).abs() <= 1,
+                                        isActive: index == _currentPage,
+                                        pagedNavigationEnabled: true,
+                                        pagedScrollResetToken:
+                                            _pagedScrollResetToken,
+                                        pagedScrollResetAnchor:
+                                            _pagedScrollResetAnchor,
+                                        onNextPageRequested: () => _goNextPage(
+                                          document,
+                                          fromWheel: false,
+                                        ),
+                                        onPreviousPageRequested: () =>
+                                            _goPreviousPage(
+                                              document,
+                                              fromWheel: false,
+                                            ),
+                                        onNextPageFromWheelRequested: () =>
+                                            _goNextPage(
+                                              document,
+                                              fromWheel: true,
+                                            ),
+                                        onPreviousPageFromWheelRequested: () =>
+                                            _goPreviousPage(
+                                              document,
+                                              fromWheel: true,
+                                            ),
+                                        onZoomLevelChanged: _setZoomLevel,
+                                        onDoubleTap: _toggleFullscreen,
+                                        onToggleControlsRequested:
+                                            _handleReaderToggleControlsTap,
+                                        onInteraction: null,
+                                        onRetryRequested: _retry,
+                                        mouseCursor: _activeCursor(
+                                          SystemMouseCursors.click,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: MouseRegion(
+                            cursor: _activeCursor(SystemMouseCursors.basic),
+                            onEnter: (_) => _setControlsHovering(true),
+                            onExit: (_) => _setControlsHovering(false),
+                            child: IgnorePointer(
+                              ignoring: !controlsVisible,
+                              child: AnimatedOpacity(
+                                duration: const Duration(milliseconds: 180),
+                                opacity: controlsVisible ? 1 : 0,
+                                child: SafeArea(
+                                  bottom: false,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      12,
+                                      12,
+                                      0,
+                                    ),
+                                    child: DragToMoveArea(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xB3101217),
+                                          borderRadius: BorderRadius.circular(
+                                            18,
+                                          ),
+                                          border: Border.all(
+                                            color: const Color(0xFF252B36),
+                                            width: 0.5,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              _ReaderBarButton(
                                                 mouseCursor: _activeCursor(
                                                   SystemMouseCursors.click,
                                                 ),
+                                                tooltip: 'Exit reader',
+                                                icon: Icons.arrow_back_rounded,
+                                                onPressed: _exitReader,
                                               ),
-                                            );
-                                          },
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      document.archive.title,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme
+                                                          .titleMedium
+                                                          ?.copyWith(
+                                                            color: Colors.white,
+                                                          ),
+                                                    ),
+                                                    Text(
+                                                      '${_currentPage + 1} / $pageCount',
+                                                      style: theme
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.copyWith(
+                                                            color:
+                                                                Colors.white70,
+                                                          ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              _ReaderBarButton(
+                                                mouseCursor: _activeCursor(
+                                                  SystemMouseCursors.click,
+                                                ),
+                                                tooltip: 'Reader settings',
+                                                icon: Icons.tune_rounded,
+                                                onPressed:
+                                                    _toggleSettingsPopover,
+                                                active: _showSettingsPopover,
+                                              ),
+                                              if (_supportsWindowFullscreen) ...[
+                                                const SizedBox(width: 4),
+                                                _ReaderBarButton(
+                                                  mouseCursor: _activeCursor(
+                                                    SystemMouseCursors.click,
+                                                  ),
+                                                  tooltip: _isFullscreen
+                                                      ? 'Exit fullscreen'
+                                                      : 'Fullscreen',
+                                                  icon: _isFullscreen
+                                                      ? Icons
+                                                            .fullscreen_exit_rounded
+                                                      : Icons
+                                                            .fullscreen_rounded,
+                                                  onPressed: _toggleFullscreen,
+                                                  active: _isFullscreen,
+                                                ),
+                                              ],
+                                              const SizedBox(width: 4),
+                                              _ReaderBarButton(
+                                                mouseCursor: _activeCursor(
+                                                  SystemMouseCursors.click,
+                                                ),
+                                                tooltip: 'Reload pages',
+                                                icon: Icons.refresh_rounded,
+                                                onPressed: _retry,
+                                              ),
+                                              if (_showsReaderWindowControls) ...[
+                                                const SizedBox(width: 4),
+                                                _ReaderBarButton(
+                                                  mouseCursor: _activeCursor(
+                                                    SystemMouseCursors.click,
+                                                  ),
+                                                  tooltip: 'Minimize window',
+                                                  icon: Icons
+                                                      .horizontal_rule_rounded,
+                                                  onPressed: () async {
+                                                    if (_isFullscreen) {
+                                                      await windowManager
+                                                          .setFullScreen(false);
+                                                    }
+                                                    await windowManager
+                                                        .minimize();
+                                                  },
+                                                ),
+                                                const SizedBox(width: 4),
+                                                _ReaderBarButton(
+                                                  mouseCursor: _activeCursor(
+                                                    SystemMouseCursors.click,
+                                                  ),
+                                                  tooltip: 'Close window',
+                                                  icon: Icons.close_rounded,
+                                                  onPressed: () async {
+                                                    closeApp();
+                                                  },
+                                                ),
+                                              ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                )
-                              : PageView.builder(
-                                  key: ValueKey(
-                                    'pageview-$_reloadToken-$_rightToLeft',
-                                  ),
-                                  controller: pageController,
-                                  allowImplicitScrolling: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  reverse: _rightToLeft,
-                                  itemCount: pageCount,
-                                  onPageChanged: (index) {
-                                    _setCurrentPage(index, document.archive.id);
-                                  },
-                                  itemBuilder: (context, index) {
-                                    return _ReaderPage(
-                                      key: _pagedPageStateKeys[index],
-                                      imageProvider: _pageImageProvider(
-                                        document.archive.id,
-                                        index + 1,
-                                        document.pageUrls[index],
-                                        headers,
-                                      ),
-                                      pageNumber: index + 1,
-                                      fitMode: _fitMode,
-                                      zoomEnabled: true,
-                                      zoomLevel: _zoomLevel,
-                                      keepWarm:
-                                          (index - _currentPage).abs() <= 1,
-                                      isActive: index == _currentPage,
-                                      pagedNavigationEnabled: true,
-                                      pagedScrollResetToken:
-                                          _pagedScrollResetToken,
-                                      pagedScrollResetAnchor:
-                                          _pagedScrollResetAnchor,
-                                      onNextPageRequested: () => _goNextPage(
-                                        document,
-                                        fromWheel: false,
-                                      ),
-                                      onPreviousPageRequested: () =>
-                                          _goPreviousPage(
-                                            document,
-                                            fromWheel: false,
-                                          ),
-                                      onNextPageFromWheelRequested: () =>
-                                          _goNextPage(
-                                            document,
-                                            fromWheel: true,
-                                          ),
-                                      onPreviousPageFromWheelRequested: () =>
-                                          _goPreviousPage(
-                                            document,
-                                            fromWheel: true,
-                                          ),
-                                      onZoomLevelChanged: _setZoomLevel,
-                                      onDoubleTap: _toggleFullscreen,
-                                      onToggleControlsRequested:
-                                          _handleReaderToggleControlsTap,
-                                      onInteraction: null,
-                                      onRetryRequested: _retry,
-                                      mouseCursor: _activeCursor(
-                                        SystemMouseCursors.click,
-                                      ),
-                                    );
-                                  },
                                 ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: MouseRegion(
-                          cursor: _activeCursor(SystemMouseCursors.basic),
-                          onEnter: (_) => _setControlsHovering(true),
-                          onExit: (_) => _setControlsHovering(false),
-                          child: IgnorePointer(
-                            ignoring: !controlsVisible,
-                            child: AnimatedOpacity(
-                              duration: const Duration(milliseconds: 180),
-                              opacity: controlsVisible ? 1 : 0,
-                              child: SafeArea(
-                                bottom: false,
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    12,
-                                    12,
-                                    0,
-                                  ),
-                                  child: DragToMoveArea(
+                        Positioned(
+                          bottom: 0,
+                          left: 0,
+                          right: 0,
+                          child: MouseRegion(
+                            cursor: _activeCursor(SystemMouseCursors.basic),
+                            onEnter: (_) => _setControlsHovering(true),
+                            onExit: (_) => _setControlsHovering(false),
+                            child: IgnorePointer(
+                              ignoring: !controlsVisible,
+                              child: AnimatedOpacity(
+                                duration: const Duration(milliseconds: 180),
+                                opacity: controlsVisible ? 1 : 0,
+                                child: SafeArea(
+                                  top: false,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      0,
+                                      12,
+                                      12,
+                                    ),
                                     child: DecoratedBox(
                                       decoration: BoxDecoration(
                                         color: const Color(0xB3101217),
@@ -1603,8 +1772,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                       ),
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 8,
+                                          horizontal: 12,
+                                          vertical: 10,
                                         ),
                                         child: Row(
                                           children: [
@@ -1612,39 +1781,66 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                               mouseCursor: _activeCursor(
                                                 SystemMouseCursors.click,
                                               ),
-                                              tooltip: 'Exit reader',
-                                              icon: Icons.arrow_back_rounded,
-                                              onPressed: _exitReader,
+                                              tooltip: 'Previous page',
+                                              icon: Icons.chevron_left_rounded,
+                                              onPressed:
+                                                  _canGoReadingBackward(
+                                                    pageCount,
+                                                  )
+                                                  ? () => _goReadingBackward(
+                                                      document,
+                                                    )
+                                                  : null,
                                             ),
-                                            const SizedBox(width: 10),
+                                            const SizedBox(width: 8),
                                             Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Text(
-                                                    document.archive.title,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: theme
-                                                        .textTheme
-                                                        .titleMedium
-                                                        ?.copyWith(
-                                                          color: Colors.white,
-                                                        ),
+                                              child: SliderTheme(
+                                                data: SliderTheme.of(context)
+                                                    .copyWith(
+                                                      trackHeight: 3,
+                                                      overlayShape:
+                                                          SliderComponentShape
+                                                              .noOverlay,
+                                                      activeTrackColor:
+                                                          AppTheme.crimson,
+                                                      inactiveTrackColor:
+                                                          Colors.white24,
+                                                      thumbColor: Colors.white,
+                                                    ),
+                                                child: Slider(
+                                                  min: 0,
+                                                  max: (pageCount - 1)
+                                                      .toDouble(),
+                                                  value: _currentPage
+                                                      .clamp(0, pageCount - 1)
+                                                      .toDouble(),
+                                                  onChanged: (value) {
+                                                    _jumpToPage(
+                                                      value.round(),
+                                                      document,
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              '${_currentPage + 1} / $pageCount',
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color: Colors.white70,
                                                   ),
-                                                  Text(
-                                                    '${_currentPage + 1} / $pageCount',
-                                                    style: theme
-                                                        .textTheme
-                                                        .bodySmall
-                                                        ?.copyWith(
-                                                          color: Colors.white70,
-                                                        ),
-                                                  ),
-                                                ],
+                                            ),
+                                            const SizedBox(width: 12),
+                                            _ReaderZoomControl(
+                                              zoomLevel: _zoomLevel,
+                                              onZoomOut: () =>
+                                                  _adjustZoomLevel(-0.1),
+                                              onZoomReset: _resetZoomLevel,
+                                              onZoomIn: () =>
+                                                  _adjustZoomLevel(0.1),
+                                              mouseCursor: _activeCursor(
+                                                SystemMouseCursors.click,
                                               ),
                                             ),
                                             const SizedBox(width: 8),
@@ -1652,65 +1848,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                               mouseCursor: _activeCursor(
                                                 SystemMouseCursors.click,
                                               ),
-                                              tooltip: 'Reader settings',
-                                              icon: Icons.tune_rounded,
-                                              onPressed: _toggleSettingsPopover,
-                                              active: _showSettingsPopover,
+                                              tooltip: 'Next page',
+                                              icon: Icons.chevron_right_rounded,
+                                              onPressed:
+                                                  _canGoReadingForward(
+                                                    pageCount,
+                                                  )
+                                                  ? () => _goReadingForward(
+                                                      document,
+                                                    )
+                                                  : null,
                                             ),
-                                            if (_supportsWindowFullscreen) ...[
-                                              const SizedBox(width: 4),
-                                              _ReaderBarButton(
-                                                mouseCursor: _activeCursor(
-                                                  SystemMouseCursors.click,
-                                                ),
-                                                tooltip: _isFullscreen
-                                                    ? 'Exit fullscreen'
-                                                    : 'Fullscreen',
-                                                icon: _isFullscreen
-                                                    ? Icons
-                                                          .fullscreen_exit_rounded
-                                                    : Icons.fullscreen_rounded,
-                                                onPressed: _toggleFullscreen,
-                                                active: _isFullscreen,
-                                              ),
-                                            ],
-                                            const SizedBox(width: 4),
-                                            _ReaderBarButton(
-                                              mouseCursor: _activeCursor(
-                                                SystemMouseCursors.click,
-                                              ),
-                                              tooltip: 'Reload pages',
-                                              icon: Icons.refresh_rounded,
-                                              onPressed: _retry,
-                                            ),
-                                            if (_showsReaderWindowControls) ...[
-                                              const SizedBox(width: 4),
-                                              _ReaderBarButton(
-                                                mouseCursor: _activeCursor(
-                                                  SystemMouseCursors.click,
-                                                ),
-                                                tooltip: 'Minimize window',
-                                                icon: Icons.horizontal_rule_rounded,
-                                                onPressed: () async {
-                                                  if (_isFullscreen) {
-                                                    await windowManager
-                                                        .setFullScreen(false);
-                                                  }
-                                                  await windowManager.minimize();
-                                                },
-                                              ),
-                                              const SizedBox(width: 4),
-                                              _ReaderBarButton(
-                                                mouseCursor: _activeCursor(
-                                                  SystemMouseCursors.click,
-                                                ),
-                                                tooltip: 'Close window',
-                                                icon: Icons.close_rounded,
-                                                onPressed: () async {
-                                                  closeApp();
-                                                },
-                                              ),
-                                            ],
                                           ],
                                         ),
                                       ),
@@ -1721,285 +1869,160 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        child: MouseRegion(
-                          cursor: _activeCursor(SystemMouseCursors.basic),
-                          onEnter: (_) => _setControlsHovering(true),
-                          onExit: (_) => _setControlsHovering(false),
-                          child: IgnorePointer(
-                            ignoring: !controlsVisible,
-                            child: AnimatedOpacity(
-                              duration: const Duration(milliseconds: 180),
-                              opacity: controlsVisible ? 1 : 0,
-                              child: SafeArea(
-                                top: false,
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    0,
-                                    12,
-                                    12,
-                                  ),
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xB3101217),
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: const Color(0xFF252B36),
-                                        width: 0.5,
-                                      ),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 10,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          _ReaderBarButton(
-                                            mouseCursor: _activeCursor(
-                                              SystemMouseCursors.click,
-                                            ),
-                                            tooltip: 'Previous page',
-                                            icon: Icons.chevron_left_rounded,
-                                            onPressed:
-                                                _canGoReadingBackward(pageCount)
-                                                ? () => _goReadingBackward(
-                                                    document,
-                                                  )
-                                                : null,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: SliderTheme(
-                                              data: SliderTheme.of(context)
-                                                  .copyWith(
-                                                    trackHeight: 3,
-                                                    overlayShape:
-                                                        SliderComponentShape
-                                                            .noOverlay,
-                                                    activeTrackColor:
-                                                        AppTheme.crimson,
-                                                    inactiveTrackColor:
-                                                        Colors.white24,
-                                                    thumbColor: Colors.white,
-                                                  ),
-                                              child: Slider(
-                                                min: 0,
-                                                max: (pageCount - 1).toDouble(),
-                                                value: _currentPage
-                                                    .clamp(0, pageCount - 1)
-                                                    .toDouble(),
-                                                onChanged: (value) {
-                                                  _jumpToPage(
-                                                    value.round(),
-                                                    document,
-                                                  );
-                                                },
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            '${_currentPage + 1} / $pageCount',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color: Colors.white70,
-                                                ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          _ReaderZoomControl(
-                                            zoomLevel: _zoomLevel,
-                                            onZoomOut: () =>
-                                                _adjustZoomLevel(-0.1),
-                                            onZoomReset: _resetZoomLevel,
-                                            onZoomIn: () =>
-                                                _adjustZoomLevel(0.1),
-                                            mouseCursor: _activeCursor(
-                                              SystemMouseCursors.click,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          _ReaderBarButton(
-                                            mouseCursor: _activeCursor(
-                                              SystemMouseCursors.click,
-                                            ),
-                                            tooltip: 'Next page',
-                                            icon: Icons.chevron_right_rounded,
-                                            onPressed:
-                                                _canGoReadingForward(pageCount)
-                                                ? () => _goReadingForward(
-                                                    document,
-                                                  )
-                                                : null,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                        if (_showSettingsPopover)
+                          Positioned.fill(
+                            child: MouseRegion(
+                              cursor: _activeCursor(SystemMouseCursors.click),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeSettingsPopover,
+                                child: const SizedBox.expand(),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      if (_showSettingsPopover)
+                        if (_showSettingsPopover)
+                          Positioned(
+                            top: 76,
+                            right: 16,
+                            child: SafeArea(
+                              bottom: false,
+                              child: _ReaderSettingsPopover(
+                                fitMode: _fitMode,
+                                continuousScroll: _continuousScroll,
+                                rightToLeft: _rightToLeft,
+                                autoHideChrome: _autoHideChrome,
+                                mouseCursor: _activeCursor(
+                                  SystemMouseCursors.click,
+                                ),
+                                onFitModeChanged: (mode) {
+                                  const resetZoomLevel = 1.0;
+                                  setState(() {
+                                    _fitMode = mode;
+                                    _zoomLevel = resetZoomLevel;
+                                  });
+                                  unawaited(
+                                    SettingsModel.instance
+                                        .updateReaderPreferences(
+                                          fitMode: mode.name,
+                                          zoomLevel: resetZoomLevel,
+                                        ),
+                                  );
+                                },
+                                onContinuousScrollChanged: _setContinuousScroll,
+                                onRightToLeftChanged: (value) {
+                                  setState(() {
+                                    _rightToLeft = value;
+                                  });
+                                  unawaited(
+                                    SettingsModel.instance
+                                        .updateReaderPreferences(
+                                          rightToLeft: value,
+                                        ),
+                                  );
+                                },
+                                onAutoHideChanged: (value) {
+                                  setState(() {
+                                    _autoHideChrome = value;
+                                  });
+                                  unawaited(
+                                    SettingsModel.instance
+                                        .updateReaderPreferences(
+                                          autoHideChrome: value,
+                                        ),
+                                  );
+                                  if (value) {
+                                    _scheduleControlsHide();
+                                  } else {
+                                    _chromeHideTimer?.cancel();
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
                         Positioned.fill(
-                          child: MouseRegion(
-                            cursor: _activeCursor(SystemMouseCursors.click),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _closeSettingsPopover,
-                              child: const SizedBox.expand(),
-                            ),
-                          ),
-                        ),
-                      if (_showSettingsPopover)
-                        Positioned(
-                          top: 76,
-                          right: 16,
-                          child: SafeArea(
-                            bottom: false,
-                            child: _ReaderSettingsPopover(
-                              fitMode: _fitMode,
-                              continuousScroll: _continuousScroll,
-                              rightToLeft: _rightToLeft,
-                              autoHideChrome: _autoHideChrome,
-                              mouseCursor: _activeCursor(
-                                SystemMouseCursors.click,
-                              ),
-                              onFitModeChanged: (mode) {
-                                const resetZoomLevel = 1.0;
-                                setState(() {
-                                  _fitMode = mode;
-                                  _zoomLevel = resetZoomLevel;
-                                });
-                                unawaited(
-                                  SettingsModel.instance
-                                      .updateReaderPreferences(
-                                        fitMode: mode.name,
-                                        zoomLevel: resetZoomLevel,
+                          child: IgnorePointer(
+                            ignoring: !archiveBoundaryVisible,
+                            child: AnimatedOpacity(
+                              duration: _overlayAnimationDuration,
+                              opacity: archiveBoundaryVisible ? 1 : 0,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: MouseRegion(
+                                      cursor: _activeCursor(
+                                        SystemMouseCursors.click,
                                       ),
-                                );
-                              },
-                              onContinuousScrollChanged: _setContinuousScroll,
-                              onRightToLeftChanged: (value) {
-                                setState(() {
-                                  _rightToLeft = value;
-                                });
-                                unawaited(
-                                  SettingsModel.instance
-                                      .updateReaderPreferences(
-                                        rightToLeft: value,
-                                      ),
-                                );
-                              },
-                              onAutoHideChanged: (value) {
-                                setState(() {
-                                  _autoHideChrome = value;
-                                });
-                                unawaited(
-                                  SettingsModel.instance
-                                      .updateReaderPreferences(
-                                        autoHideChrome: value,
-                                      ),
-                                );
-                                if (value) {
-                                  _scheduleControlsHide();
-                                } else {
-                                  _chromeHideTimer?.cancel();
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          ignoring: !archiveBoundaryVisible,
-                          child: AnimatedOpacity(
-                            duration: _overlayAnimationDuration,
-                            opacity: archiveBoundaryVisible ? 1 : 0,
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: MouseRegion(
-                                    cursor: _activeCursor(
-                                      SystemMouseCursors.click,
-                                    ),
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: _clearArchiveBoundaryState,
-                                      child: const ColoredBox(
-                                        color: Color(0x66000000),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                SafeArea(
-                                  child: Align(
-                                    alignment:
-                                        _visibleArchiveBoundary ==
-                                            _ArchiveBoundary.beginning
-                                        ? Alignment.topCenter
-                                        : Alignment.bottomCenter,
-                                    child: AnimatedSlide(
-                                      duration: _overlayAnimationDuration,
-                                      curve: Curves.easeOutCubic,
-                                      offset: archiveBoundaryVisible
-                                          ? Offset.zero
-                                          : _visibleArchiveBoundary ==
-                                                _ArchiveBoundary.beginning
-                                          ? const Offset(0, -0.18)
-                                          : const Offset(0, 0.18),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(20),
-                                        child: _ArchiveBoundaryCard(
-                                          archive: _currentArchive,
-                                          boundary:
-                                              _visibleArchiveBoundary ??
-                                              _ArchiveBoundary.end,
-                                          mouseCursor: _activeCursor(
-                                            SystemMouseCursors.click,
-                                          ),
-                                          currentRating:
-                                            _archiveRatingFromTags(
-                                            _currentArchive.parsedTags,
-                                            ),
-                                          isUpdatingRating:
-                                            _isUpdatingBoundaryRating,
-                                          addableStaticCategories:
-                                            _boundaryAddableStaticCategories,
-                                          isLoadingCategories:
-                                            _isLoadingBoundaryActions,
-                                          isUpdatingCategory:
-                                            _isUpdatingBoundaryCategory,
-                                          onRatingSelected:
-                                            _updateBoundaryArchiveRating,
-                                          onAddToCategory:
-                                            _addBoundaryArchiveToCategory,
-                                          onDismiss: _clearArchiveBoundaryState,
-                                          onBackToLibrary:
-                                              _handleArchiveBoundaryBackToLibrary,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: _clearArchiveBoundaryState,
+                                        child: const ColoredBox(
+                                          color: Color(0x66000000),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                  SafeArea(
+                                    child: Align(
+                                      alignment:
+                                          _visibleArchiveBoundary ==
+                                              _ArchiveBoundary.beginning
+                                          ? Alignment.topCenter
+                                          : Alignment.bottomCenter,
+                                      child: AnimatedSlide(
+                                        duration: _overlayAnimationDuration,
+                                        curve: Curves.easeOutCubic,
+                                        offset: archiveBoundaryVisible
+                                            ? Offset.zero
+                                            : _visibleArchiveBoundary ==
+                                                  _ArchiveBoundary.beginning
+                                            ? const Offset(0, -0.18)
+                                            : const Offset(0, 0.18),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(20),
+                                          child: _ArchiveBoundaryCard(
+                                            archive: _currentArchive,
+                                            boundary:
+                                                _visibleArchiveBoundary ??
+                                                _ArchiveBoundary.end,
+                                            mouseCursor: _activeCursor(
+                                              SystemMouseCursors.click,
+                                            ),
+                                            currentRating:
+                                                _archiveRatingFromTags(
+                                                  _currentArchive.parsedTags,
+                                                ),
+                                            isUpdatingRating:
+                                                _isUpdatingBoundaryRating,
+                                            addableStaticCategories:
+                                                _boundaryAddableStaticCategories,
+                                            isLoadingCategories:
+                                                _isLoadingBoundaryActions,
+                                            isUpdatingCategory:
+                                                _isUpdatingBoundaryCategory,
+                                            onRatingSelected:
+                                                _updateBoundaryArchiveRating,
+                                            onAddToCategory:
+                                                _addBoundaryArchiveToCategory,
+                                            onDismiss:
+                                                _clearArchiveBoundaryState,
+                                            onBackToLibrary:
+                                                _handleArchiveBoundaryBackToLibrary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            );
-            },
-          ),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -2061,99 +2084,99 @@ class _ArchiveBoundaryCard extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xEE101217),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: const Color(0xFF252B36), width: 0.5),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x44000000),
-                blurRadius: 28,
-                offset: Offset(0, 12),
-              ),
-            ],
-          ),
+            decoration: BoxDecoration(
+              color: const Color(0xEE101217),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFF252B36), width: 0.5),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x44000000),
+                  blurRadius: 28,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 88,
-                  height: 124,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: ArchiveThumbnail(archive: archive),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 88,
+                    height: 124,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: ArchiveThumbnail(archive: archive),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        archive.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        isBeginning
-                            ? "You're at the beginning"
-                            : "You've reached the end",
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        isBeginning
-                            ? 'There are no previous pages in this archive.'
-                            : 'There are no more pages in this archive.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white70,
-                        ),
-                      ),
-                      if (!isBeginning) ...[
-                        const SizedBox(height: 10),
-                        _ArchiveRatingRow(
-                          currentRating: currentRating,
-                          isUpdating: isUpdatingRating,
-                          onSelected: onRatingSelected,
-                        ),
-                        const SizedBox(height: 6),
-                        _BoundaryCategoryMenuButton(
-                          categories: addableStaticCategories,
-                          isLoading: isLoadingCategories,
-                          isUpdating: isUpdatingCategory,
-                          mouseCursor: mouseCursor,
-                          onSelected: onAddToCategory,
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          FilledButton(
-                            onPressed: onBackToLibrary,
-                            child: const Text('Back to Library'),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          archive.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
                           ),
-                          TextButton(
-                            onPressed: onDismiss,
-                            child: const Text('Dismiss'),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          isBeginning
+                              ? "You're at the beginning"
+                              : "You've reached the end",
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          isBeginning
+                              ? 'There are no previous pages in this archive.'
+                              : 'There are no more pages in this archive.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: Colors.white70,
+                          ),
+                        ),
+                        if (!isBeginning) ...[
+                          const SizedBox(height: 10),
+                          _ArchiveRatingRow(
+                            currentRating: currentRating,
+                            isUpdating: isUpdatingRating,
+                            onSelected: onRatingSelected,
+                          ),
+                          const SizedBox(height: 6),
+                          _BoundaryCategoryMenuButton(
+                            categories: addableStaticCategories,
+                            isLoading: isLoadingCategories,
+                            isUpdating: isUpdatingCategory,
+                            mouseCursor: mouseCursor,
+                            onSelected: onAddToCategory,
                           ),
                         ],
-                      ),
-                    ],
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            FilledButton(
+                              onPressed: onBackToLibrary,
+                              child: const Text('Back to Library'),
+                            ),
+                            TextButton(
+                              onPressed: onDismiss,
+                              child: const Text('Dismiss'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
               ),
             ),
           ),
@@ -2249,9 +2272,7 @@ class _BoundaryCategoryMenuButton extends StatelessWidget {
                 closeOnActivate: true,
                 style: const ButtonStyle(
                   padding: WidgetStatePropertyAll(EdgeInsets.zero),
-                  mouseCursor: WidgetStatePropertyAll(
-                    SystemMouseCursors.click,
-                  ),
+                  mouseCursor: WidgetStatePropertyAll(SystemMouseCursors.click),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(

@@ -66,7 +66,8 @@ abstract final class AppStrings {
   static const pickingRandom = 'Picking...';
   static const pickingRandomTooltip = 'Picking random archive';
   static const onDeckTitle = 'ON DECK';
-  static const recentInProgressPlaceholder = 'Recent in-progress archives will appear here.';
+  static const recentInProgressPlaceholder =
+      'Recent in-progress archives will appear here.';
   static const noRecentInProgressArchives = 'No recent in-progress archives.';
   static const configureServerFirst = 'Configure a server first.';
   static const noMatchingRandomArchive = 'No matching archives to pick from.';

@@ -203,9 +203,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       body: Column(
         children: [
-          _SettingsTopBar(
-            onBackPressed: () => Navigator.of(context).pop(),
-          ),
+          _SettingsTopBar(onBackPressed: () => Navigator.of(context).pop()),
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
@@ -301,9 +299,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               const SizedBox(width: 10),
                               OutlinedButton.icon(
                                 onPressed:
-                                    (_isSaving || _isTesting || _isPickingFolder)
-                                        ? null
-                                        : _pickContentFolder,
+                                    (_isSaving ||
+                                        _isTesting ||
+                                        _isPickingFolder)
+                                    ? null
+                                    : _pickContentFolder,
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.white,
                                   side: const BorderSide(
@@ -405,8 +405,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ),
                               const SizedBox(width: 10),
                               ElevatedButton(
-                                onPressed:
-                                    (_isSaving || _isTesting) ? null : _save,
+                                onPressed: (_isSaving || _isTesting)
+                                    ? null
+                                    : _save,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppTheme.crimson,
                                   foregroundColor: Colors.black,

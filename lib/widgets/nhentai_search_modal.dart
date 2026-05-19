@@ -7,16 +7,27 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 
 class NhentaiSearchModal extends StatefulWidget {
-  const NhentaiSearchModal({super.key, this.initialQuery, this.autoSearch = false});
+  const NhentaiSearchModal({
+    super.key,
+    this.initialQuery,
+    this.autoSearch = false,
+  });
 
   final String? initialQuery;
   final bool autoSearch;
 
-  static Future<void> show(BuildContext context, {String? initialQuery, bool autoSearch = false}) {
+  static Future<void> show(
+    BuildContext context, {
+    String? initialQuery,
+    bool autoSearch = false,
+  }) {
     return showDialog<void>(
       context: context,
       barrierColor: const Color(0xB8000000),
-      builder: (_) => NhentaiSearchModal(initialQuery: initialQuery, autoSearch: autoSearch),
+      builder: (_) => NhentaiSearchModal(
+        initialQuery: initialQuery,
+        autoSearch: autoSearch,
+      ),
     );
   }
 
@@ -55,7 +66,9 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
 
   List<_NhentaiSearchItem> get _displayResults => _showOwned
       ? _results
-      : _results.where((item) => !_ownedIds.contains(item.id)).toList(growable: false);
+      : _results
+            .where((item) => !_ownedIds.contains(item.id))
+            .toList(growable: false);
 
   @override
   void initState() {
@@ -64,11 +77,16 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
     if (initial != null && initial.isNotEmpty) {
       _queryController.text = initial;
     }
-    unawaited(_loadOwned().then((_) {
-      if (widget.autoSearch && widget.initialQuery != null && widget.initialQuery!.isNotEmpty && mounted) {
-        unawaited(_search());
-      }
-    }));
+    unawaited(
+      _loadOwned().then((_) {
+        if (widget.autoSearch &&
+            widget.initialQuery != null &&
+            widget.initialQuery!.isNotEmpty &&
+            mounted) {
+          unawaited(_search());
+        }
+      }),
+    );
   }
 
   @override
@@ -341,8 +359,9 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
                 Expanded(child: _buildBody(theme)),
                 _BottomBar(
                   selectedCount: _selectedIds.length,
-                  hasQueueableResults: _displayResults
-                      .any((item) => !_ownedIds.contains(item.id)),
+                  hasQueueableResults: _displayResults.any(
+                    (item) => !_ownedIds.contains(item.id),
+                  ),
                   isQueueing: _isQueueing,
                   onQueueSelected: _selectedIds.isEmpty ? null : _queueSelected,
                   onQueueAll: _queueAll,
@@ -418,8 +437,8 @@ class _NhentaiSearchModalState extends State<NhentaiSearchModal> {
                     _isSearching
                         ? 'Searching...'
                         : hasResults
-                            ? 'All results on this page are owned'
-                            : 'No results yet',
+                        ? 'All results on this page are owned'
+                        : 'No results yet',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: AppTheme.textMuted,
                     ),
@@ -516,10 +535,7 @@ class _PaginationBar extends StatelessWidget {
                 ),
                 focusedBorder: const OutlineInputBorder(
                   borderRadius: BorderRadius.zero,
-                  borderSide: BorderSide(
-                    color: Color(0xFF00E5FF),
-                    width: 1,
-                  ),
+                  borderSide: BorderSide(color: Color(0xFF00E5FF), width: 1),
                 ),
                 disabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.zero,
@@ -645,9 +661,7 @@ class _SearchField extends StatelessWidget {
       height: 42,
       decoration: const BoxDecoration(
         color: Color(0xFF111014),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFF49D7E8), width: 1),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFF49D7E8), width: 1)),
       ),
       child: Row(
         children: [
@@ -677,10 +691,7 @@ class _SearchField extends StatelessWidget {
               ),
             ),
           ),
-          _SortDropdown(
-            value: selectedSort,
-            onChanged: onSortChanged,
-          ),
+          _SortDropdown(value: selectedSort, onChanged: onSortChanged),
           _IconActionButton(
             icon: isLoading ? Icons.hourglass_empty : Icons.search,
             onTap: isLoading ? null : onSearch,
@@ -800,9 +811,7 @@ class _ResultCard extends StatelessWidget {
                           color: Colors.white,
                           fontSize: 10,
                           height: 1.1,
-                          shadows: [
-                            Shadow(color: Colors.black, blurRadius: 4),
-                          ],
+                          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -823,11 +832,7 @@ class _ResultCard extends StatelessWidget {
               if (isOwned)
                 const Positioned(top: 5, right: 5, child: _OwnedBadge()),
               if (isSelected)
-                const Positioned(
-                  top: 5,
-                  left: 5,
-                  child: _SelectedBadge(),
-                ),
+                const Positioned(top: 5, left: 5, child: _SelectedBadge()),
             ],
           ),
         ),
@@ -958,8 +963,9 @@ class _IconActionButton extends StatelessWidget {
     }
 
     return MouseRegion(
-      cursor:
-          onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      cursor: onTap == null
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
@@ -1056,9 +1062,8 @@ class _NhentaiSearchResult {
           ? rawResults
                 .whereType<Map>()
                 .map(
-                  (item) => _NhentaiSearchItem.fromJson(
-                    item.cast<String, Object?>(),
-                  ),
+                  (item) =>
+                      _NhentaiSearchItem.fromJson(item.cast<String, Object?>()),
                 )
                 .toList(growable: false)
           : const <_NhentaiSearchItem>[],

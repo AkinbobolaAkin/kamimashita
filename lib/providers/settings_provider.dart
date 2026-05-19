@@ -123,7 +123,8 @@ class SettingsModel extends Notifier<SettingsModel> {
   bool get isLoaded => _isLoaded;
 
   /// Returns the LANraragi authorization header for the current API key.
-  Map<String, String> authHeader() => isValid ? LanraragiClient.authorizationHeaders(apiKey) : {};
+  Map<String, String> authHeader() =>
+      isValid ? LanraragiClient.authorizationHeaders(apiKey) : {};
 
   Future<void> _load() async {
     try {

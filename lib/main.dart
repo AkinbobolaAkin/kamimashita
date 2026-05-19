@@ -65,10 +65,7 @@ Future<void> _startKamaDlIfConfigured(ProviderContainer container) async {
     return;
   }
 
-  final processArguments = [
-    '--output',
-    contentFolderPath,
-  ];
+  final processArguments = ['--output', contentFolderPath];
   final nhentaiApiKey = settings.nhentaiApiKey.trim();
   if (nhentaiApiKey.isNotEmpty) {
     processArguments.addAll(['--api-key', nhentaiApiKey]);

@@ -55,12 +55,12 @@ class OnDeckEntry {
 
   /// Serializes the entry for persistence.
   Map<String, dynamic> toJson() => {
-        'archiveId': archiveId,
-        'title': title,
-        'currentPage': currentPage,
-        'totalPages': totalPages,
-        'updatedAt': updatedAt,
-      };
+    'archiveId': archiveId,
+    'title': title,
+    'currentPage': currentPage,
+    'totalPages': totalPages,
+    'updatedAt': updatedAt,
+  };
 
   static int? _parseInt(Object? value) {
     if (value is int) {

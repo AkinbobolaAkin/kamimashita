@@ -584,7 +584,8 @@ class LanraragiClient {
         '/api/search/random',
         queryParameters: {
           'count': 1,
-          if (filter != null && filter.trim().isNotEmpty) 'filter': filter.trim(),
+          if (filter != null && filter.trim().isNotEmpty)
+            'filter': filter.trim(),
         },
       );
       final rawItems = _unwrapList(resp);

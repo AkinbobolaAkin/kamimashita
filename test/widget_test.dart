@@ -38,7 +38,9 @@ void main() {
     expect(params['sortby'], 'artist');
   });
 
-  testWidgets('shows configuration prompt when no server is saved', (WidgetTester tester) async {
+  testWidgets('shows configuration prompt when no server is saved', (
+    WidgetTester tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
 
     await tester.pumpWidget(const ProviderScope(child: MyApp()));

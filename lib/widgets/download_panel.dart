@@ -8,11 +8,7 @@ import '../api/kami_dl_client.dart';
 import 'nhentai_search_modal.dart';
 
 class DownloadPanel extends StatefulWidget {
-  const DownloadPanel({
-    super.key,
-    required this.isOpen,
-    required this.onClose,
-  });
+  const DownloadPanel({super.key, required this.isOpen, required this.onClose});
 
   final bool isOpen;
   final VoidCallback onClose;
@@ -306,10 +302,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
           offset: widget.isOpen ? Offset.zero : const Offset(-1, 0),
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          child: SizedBox(
-            width: _width,
-            child: _DownloadPanelBody(),
-          ),
+          child: SizedBox(width: _width, child: _DownloadPanelBody()),
         ),
       ),
     );
@@ -623,7 +616,8 @@ class _DownloadQueueJobRow extends StatelessWidget {
       'failed' => _DownloadPanelState._failed,
       _ => _DownloadPanelState._muted,
     };
-    final showCancel = job.normalizedStatus == 'pending' ||
+    final showCancel =
+        job.normalizedStatus == 'pending' ||
         job.normalizedStatus == 'downloading';
     final showRetry = job.normalizedStatus == 'failed';
 
@@ -675,10 +669,7 @@ class _DownloadQueueJobRow extends StatelessWidget {
 }
 
 class _DownloadPanelIconButton extends StatelessWidget {
-  const _DownloadPanelIconButton({
-    required this.icon,
-    required this.onPressed,
-  });
+  const _DownloadPanelIconButton({required this.icon, required this.onPressed});
 
   final IconData icon;
   final VoidCallback onPressed;
@@ -693,11 +684,7 @@ class _DownloadPanelIconButton extends StatelessWidget {
         child: SizedBox(
           width: 24,
           height: 24,
-          child: Icon(
-            icon,
-            size: 16,
-            color: _DownloadPanelState._muted,
-          ),
+          child: Icon(icon, size: 16, color: _DownloadPanelState._muted),
         ),
       ),
     );

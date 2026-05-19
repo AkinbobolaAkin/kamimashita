@@ -111,8 +111,7 @@ class SettingsStorageService {
   static const _readerZoomLevelKey = 'prefs_reader_zoom_level';
   static const _readerFullscreenKey = 'prefs_reader_fullscreen';
   static const _onDeckEntriesKey = 'prefs_on_deck_entries';
-  static const _useLocalOnDeckFallbackKey =
-      'prefs_use_local_on_deck_fallback';
+  static const _useLocalOnDeckFallbackKey = 'prefs_use_local_on_deck_fallback';
 
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
 
@@ -130,17 +129,16 @@ class SettingsStorageService {
       apiKey: apiKey,
       contentFolderPath:
           (sharedPreferences.getString(_contentFolderPathKey) ?? '').trim(),
-      nhentaiApiKey:
-          (sharedPreferences.getString(_nhentaiApiKeyKey) ?? '').trim(),
+      nhentaiApiKey: (sharedPreferences.getString(_nhentaiApiKeyKey) ?? '')
+          .trim(),
       librarySelectedCategoryId:
           (sharedPreferences.getString(_librarySelectedCategoryIdKey) ?? '')
               .trim(),
-      librarySortId:
-          (sharedPreferences.getString(_librarySortIdKey) ?? 'title').trim(),
+      librarySortId: (sharedPreferences.getString(_librarySortIdKey) ?? 'title')
+          .trim(),
       librarySortOrder:
           (sharedPreferences.getString(_librarySortOrderKey) ?? 'asc').trim(),
-      libraryNewOnly:
-          sharedPreferences.getBool(_libraryNewOnlyKey) ?? false,
+      libraryNewOnly: sharedPreferences.getBool(_libraryNewOnlyKey) ?? false,
       libraryUntaggedOnly:
           sharedPreferences.getBool(_libraryUntaggedOnlyKey) ?? false,
       libraryHideCompleted:
@@ -181,10 +179,7 @@ class SettingsStorageService {
       _contentFolderPathKey,
       contentFolderPath.trim(),
     );
-    await sharedPreferences.setString(
-      _nhentaiApiKeyKey,
-      nhentaiApiKey.trim(),
-    );
+    await sharedPreferences.setString(_nhentaiApiKeyKey, nhentaiApiKey.trim());
     await _secureStorage.write(key: _secureApiKeyKey, value: apiKey.trim());
     await sharedPreferences.remove(_legacyApiKeyKey);
   }
@@ -204,10 +199,7 @@ class SettingsStorageService {
       selectedCategoryId.trim(),
     );
     await sharedPreferences.setString(_librarySortIdKey, sortId.trim());
-    await sharedPreferences.setString(
-      _librarySortOrderKey,
-      sortOrder.trim(),
-    );
+    await sharedPreferences.setString(_librarySortOrderKey, sortOrder.trim());
     await sharedPreferences.setBool(_libraryNewOnlyKey, newOnly);
     await sharedPreferences.setBool(_libraryUntaggedOnlyKey, untaggedOnly);
     await sharedPreferences.setBool(_libraryHideCompletedKey, hideCompleted);
@@ -295,8 +287,8 @@ class SettingsStorageService {
       return secureValue;
     }
 
-    final legacyValue =
-        (sharedPreferences.getString(_legacyApiKeyKey) ?? '').trim();
+    final legacyValue = (sharedPreferences.getString(_legacyApiKeyKey) ?? '')
+        .trim();
     if (legacyValue.isEmpty) {
       return '';
     }
@@ -317,20 +309,21 @@ class SettingsStorageService {
         return const [];
       }
 
-      final entries = decoded
-          .whereType<Map>()
-          .map(
-            (entry) =>
-                OnDeckEntry.fromJson(Map<String, dynamic>.from(entry)),
-          )
-          .where(
-            (entry) =>
-                entry.archiveId.isNotEmpty &&
-                entry.title.isNotEmpty &&
-                !entry.isCompleted,
-          )
-          .toList(growable: true)
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      final entries =
+          decoded
+              .whereType<Map>()
+              .map(
+                (entry) =>
+                    OnDeckEntry.fromJson(Map<String, dynamic>.from(entry)),
+              )
+              .where(
+                (entry) =>
+                    entry.archiveId.isNotEmpty &&
+                    entry.title.isNotEmpty &&
+                    !entry.isCompleted,
+              )
+              .toList(growable: true)
+            ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       return List.unmodifiable(entries);
     } catch (_) {
       return const [];

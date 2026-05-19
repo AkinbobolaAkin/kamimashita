@@ -45,7 +45,9 @@ class LibrarySidebar extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Theme(
-      data: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'Inter')),
+      data: theme.copyWith(
+        textTheme: theme.textTheme.apply(fontFamily: 'Inter'),
+      ),
       child: DecoratedBox(
         decoration: const BoxDecoration(
           color: _background,
@@ -102,28 +104,29 @@ class LibrarySidebar extends StatelessWidget {
             width: double.infinity,
             child: ElevatedButton.icon(
               onPressed: isPickingRandom ? null : onRandomPick,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _accent,
-                foregroundColor: _accentForeground,
-                disabledBackgroundColor: const Color(0xFF2C6670),
-                disabledForegroundColor: const Color(0xFFB4DDE3),
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.zero,
-                ),
-                textStyle: theme.textTheme.labelLarge?.copyWith(
-                  fontFamily: 'Inter',
-                  fontWeight: FontWeight.w700,
-                ),
-              ).copyWith(
-                mouseCursor: const WidgetStatePropertyAll(
-                  SystemMouseCursors.click,
-                ),
-              ),
+              style:
+                  ElevatedButton.styleFrom(
+                    backgroundColor: _accent,
+                    foregroundColor: _accentForeground,
+                    disabledBackgroundColor: const Color(0xFF2C6670),
+                    disabledForegroundColor: const Color(0xFFB4DDE3),
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.zero,
+                    ),
+                    textStyle: theme.textTheme.labelLarge?.copyWith(
+                      fontFamily: 'Inter',
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ).copyWith(
+                    mouseCursor: const WidgetStatePropertyAll(
+                      SystemMouseCursors.click,
+                    ),
+                  ),
               icon: isPickingRandom
                   ? const SizedBox(
                       width: 16,
@@ -413,9 +416,9 @@ class _SidebarActionTile extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 label,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontFamily: 'Inter',
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(fontFamily: 'Inter'),
               ),
             ],
           ),
