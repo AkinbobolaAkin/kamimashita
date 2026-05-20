@@ -1584,9 +1584,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _applyLocalOnDeckFallback() {
-    final entries = _settings.onDeckEntries.toList(
-      growable: false,
-    );
+    final entries = _settings.onDeckEntries.toList(growable: false);
     setState(() {
       _sidebarOnDeckEntries = entries;
       _isLoadingOnDeck = false;

@@ -194,9 +194,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _isFullscreen = false;
     });
-    unawaited(
-      _settings.updateReaderPreferences(fullscreen: false),
-    );
+    unawaited(_settings.updateReaderPreferences(fullscreen: false));
   }
 
   void _handleSettingsChanged() {
@@ -292,9 +290,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       widget.initialPage ?? archive.progress,
       pageUrls.length,
     );
-    final headers = Map<String, String>.unmodifiable(
-      _settings.authHeader(),
-    );
+    final headers = Map<String, String>.unmodifiable(_settings.authHeader());
     final imageProviders = <String, ImageProvider<Object>>{
       for (var index = 0; index < pageUrls.length; index += 1)
         _pageProviderKey(widget.archive.id, index + 1): NetworkImage(
@@ -560,9 +556,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _zoomLevel = clamped;
     });
-    unawaited(
-      _settings.updateReaderPreferences(zoomLevel: clamped),
-    );
+    unawaited(_settings.updateReaderPreferences(zoomLevel: clamped));
   }
 
   void _adjustZoomLevel(double delta) {
@@ -1199,9 +1193,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _isFullscreen = nextValue;
     });
-    unawaited(
-      _settings.updateReaderPreferences(fullscreen: nextValue),
-    );
+    unawaited(_settings.updateReaderPreferences(fullscreen: nextValue));
   }
 
   Future<void> _exitReader() async {
@@ -1909,11 +1901,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _zoomLevel = resetZoomLevel;
                                   });
                                   unawaited(
-                                    _settings
-                                        .updateReaderPreferences(
-                                          fitMode: mode.name,
-                                          zoomLevel: resetZoomLevel,
-                                        ),
+                                    _settings.updateReaderPreferences(
+                                      fitMode: mode.name,
+                                      zoomLevel: resetZoomLevel,
+                                    ),
                                   );
                                 },
                                 onContinuousScrollChanged: _setContinuousScroll,
@@ -1922,10 +1913,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _rightToLeft = value;
                                   });
                                   unawaited(
-                                    _settings
-                                        .updateReaderPreferences(
-                                          rightToLeft: value,
-                                        ),
+                                    _settings.updateReaderPreferences(
+                                      rightToLeft: value,
+                                    ),
                                   );
                                 },
                                 onAutoHideChanged: (value) {
@@ -1933,10 +1923,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                     _autoHideChrome = value;
                                   });
                                   unawaited(
-                                    _settings
-                                        .updateReaderPreferences(
-                                          autoHideChrome: value,
-                                        ),
+                                    _settings.updateReaderPreferences(
+                                      autoHideChrome: value,
+                                    ),
                                   );
                                   if (value) {
                                     _scheduleControlsHide();
@@ -2930,10 +2919,6 @@ class _ReaderPageState extends State<_ReaderPage>
       },
     );
     _imageStream!.addListener(_imageStreamListener!);
-  }
-
-  void _resetZoom() {
-    widget.onZoomLevelChanged?.call(1.0);
   }
 
   void _schedulePagedScrollReset() {

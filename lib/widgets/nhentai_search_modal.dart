@@ -506,14 +506,14 @@ class _PaginationBar extends StatelessWidget {
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.zero,
                   borderSide: BorderSide(
-                    color: AppTheme.textMuted.withOpacity(0.3),
+                    color: AppTheme.textMuted.withValues(alpha: 0.3),
                     width: 1,
                   ),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.zero,
                   borderSide: BorderSide(
-                    color: AppTheme.textMuted.withOpacity(0.3),
+                    color: AppTheme.textMuted.withValues(alpha: 0.3),
                     width: 1,
                   ),
                 ),
@@ -524,7 +524,7 @@ class _PaginationBar extends StatelessWidget {
                 disabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.zero,
                   borderSide: BorderSide(
-                    color: AppTheme.textMuted.withOpacity(0.15),
+                    color: AppTheme.textMuted.withValues(alpha: 0.15),
                     width: 1,
                   ),
                 ),
@@ -577,7 +577,7 @@ class _PaginationArrow extends StatelessWidget {
             size: 20,
             color: enabled
                 ? const Color(0xFF00E5FF)
-                : AppTheme.textMuted.withOpacity(0.35),
+                : AppTheme.textMuted.withValues(alpha: 0.35),
           ),
         ),
       ),
@@ -781,7 +781,7 @@ class _ResultCard extends StatelessWidget {
                 right: 0,
                 bottom: 0,
                 child: Container(
-                  color: Colors.black.withOpacity(0.75),
+                  color: Colors.black.withValues(alpha: 0.75),
                   padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

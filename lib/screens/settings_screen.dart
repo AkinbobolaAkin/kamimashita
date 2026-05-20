@@ -90,12 +90,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     });
 
     try {
-      await ref.read(settingsProvider).update(
-        serverUrl: serverUrl,
-        apiKey: apiKey,
-        contentFolderPath: contentFolderPath,
-        nhentaiApiKey: nhentaiApiKey,
-      );
+      await ref
+          .read(settingsProvider)
+          .update(
+            serverUrl: serverUrl,
+            apiKey: apiKey,
+            contentFolderPath: contentFolderPath,
+            nhentaiApiKey: nhentaiApiKey,
+          );
       if (mounted) {
         Navigator.of(context).pop();
       }
