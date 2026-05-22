@@ -258,19 +258,23 @@ data.
 
 `lib/screens/reader_screen.dart` handles archive reading. It supports paged and
 continuous modes, keyboard/mouse/trackpad input, zoom, fullscreen, local and
-server progress sync, boundary actions, and reader preferences.
+server progress sync, boundary actions, sequential archive navigation, and
+reader preferences.
 
 Reader startup:
 
 1. Apply stored reader preferences when settings finish loading.
-2. Fetch full archive metadata if the passed archive is incomplete.
-3. Load page URLs, preferring OPDS URLs when page count is known.
-4. Resolve the initial page from explicit input or saved progress.
-5. Build authenticated `NetworkImage` providers.
-6. Create page keys and page controller state.
-7. Clear the LANraragi `isnew` flag.
-8. Record an On Deck entry.
-9. Prefetch nearby pages and sync viewport position.
+2. Accept the opened archive plus, when launched from the library, a snapshot of
+   the visible archive list and the current archive index for sequential
+   navigation.
+3. Fetch full archive metadata if the passed archive is incomplete.
+4. Load page URLs, preferring OPDS URLs when page count is known.
+5. Resolve the initial page from explicit input or saved progress.
+6. Build authenticated `NetworkImage` providers.
+7. Create page keys and page controller state.
+8. Clear the LANraragi `isnew` flag.
+9. Record an On Deck entry.
+10. Prefetch nearby pages and sync viewport position.
 
 The `_reloadToken` prevents stale async document loads from mutating state after
 a reload.

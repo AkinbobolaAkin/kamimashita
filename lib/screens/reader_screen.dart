@@ -58,10 +58,18 @@ class _StaleReaderLoadException implements Exception {
 }
 
 class ReaderScreen extends ConsumerStatefulWidget {
-  const ReaderScreen({super.key, required this.archive, this.initialPage});
+  const ReaderScreen({
+    super.key,
+    required this.archive,
+    this.initialPage,
+    this.archiveList,
+    this.archiveIndex,
+  });
 
   final Archive archive;
   final int? initialPage;
+  final List<Archive>? archiveList;
+  final int? archiveIndex;
 
   @override
   ConsumerState<ReaderScreen> createState() => _ReaderScreenState();
@@ -91,6 +99,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _rightToLeft = false;
   bool _isFullscreen = false;
   int _currentPage = 0;
+  late int _currentIndex;
   int _reloadToken = 0;
   int? _lastSyncedPage;
   int? _pendingProgressPage;
@@ -137,6 +146,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   void initState() {
     super.initState();
+    _currentIndex = widget.archiveIndex ?? 0;
     if (_supportsWindowFullscreen) {
       windowManager.addListener(this);
     }
@@ -331,6 +341,140 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       pageUrls: pageUrls,
       initialPage: initialPage,
     );
+  }
+
+  void _loadArchive(int index) {
+    final archive = widget.archiveList![index];
+    final settings = _settings;
+    final requestToken = _reloadToken + 1;
+
+    setState(() {
+      _currentIndex = index;
+      _reloadToken = requestToken;
+      _currentPage = 0;
+      _pageUrls = const [];
+      _pageKeys = const [];
+      _pagedPageStateKeys = const [];
+      _pageImageProviders = {};
+      _readerArchive = archive;
+      _lastSyncedPage = null;
+      _pendingProgressPage = null;
+      _pendingVisibilityUpdate = false;
+      _lastPagedWheelPageTurnAt = null;
+      _zoomLevel = _clampZoomLevel(settings.readerZoomLevel);
+      _pagedScrollResetToken = 0;
+      _pagedScrollResetAnchor = _PagedScrollResetAnchor.top;
+      _boundaryStaticCategories = const [];
+      _boundaryArchiveCategoryIds = <String>{};
+      _isLoadingBoundaryActions = false;
+      _isUpdatingBoundaryRating = false;
+      _isUpdatingBoundaryCategory = false;
+      _continuousAnimatedScrollTarget = null;
+      _armedArchiveBoundary = null;
+      _visibleArchiveBoundary = null;
+      _showSettingsPopover = false;
+      _documentFuture = () async {
+        final client = ref.read(lanraragiClientProvider);
+        if (client == null) {
+          throw LanraragiException('No LANraragi server configured.');
+        }
+
+        var loadedArchive = archive;
+        if ((loadedArchive.pageCount ?? 0) <= 0 ||
+            loadedArchive.progress == null ||
+            loadedArchive.lastReadTime == null ||
+            loadedArchive.isNew == null) {
+          loadedArchive = await client.getArchive(archive.id);
+        }
+
+        final pageUrls = await client.getPageUrls(
+          archive.id,
+          expectedPageCount: loadedArchive.pageCount,
+        );
+
+        if (!_isActiveDocumentRequest(requestToken)) {
+          throw const _StaleReaderLoadException();
+        }
+
+        if (pageUrls.isEmpty) {
+          throw LanraragiException('No pages available for this archive.');
+        }
+
+        final initialPage = _resolveInitialPage(
+          loadedArchive.progress,
+          pageUrls.length,
+        );
+        final headers = Map<String, String>.unmodifiable(
+          _settings.authHeader(),
+        );
+        final imageProviders = <String, ImageProvider<Object>>{
+          for (var pageIndex = 0; pageIndex < pageUrls.length; pageIndex += 1)
+            _pageProviderKey(archive.id, pageIndex + 1): NetworkImage(
+              pageUrls[pageIndex],
+              headers: headers,
+            ),
+        };
+
+        if (!_isActiveDocumentRequest(requestToken)) {
+          throw const _StaleReaderLoadException();
+        }
+
+        _pageController?.dispose();
+        _pageController = PageController(initialPage: initialPage);
+        _currentPage = initialPage;
+        _pageKeys = List<GlobalKey>.generate(
+          pageUrls.length,
+          (_) => GlobalKey(),
+        );
+        _pagedPageStateKeys = List<GlobalKey<_ReaderPageState>>.generate(
+          pageUrls.length,
+          (_) => GlobalKey<_ReaderPageState>(),
+        );
+        _lastSyncedPage = null;
+        _pendingProgressPage = null;
+        _pageUrls = pageUrls;
+        _pageImageProviders = imageProviders;
+        _clearArchiveIsNew(client, loadedArchive);
+        ref
+            .read(libraryStateProvider)
+            .upsertOnDeckEntry(
+              archiveId: archive.id,
+              title: loadedArchive.title,
+              currentPage: initialPage + 1,
+              totalPages: pageUrls.length,
+            );
+        unawaited(
+          _settings.upsertOnDeckEntry(
+            archiveId: archive.id,
+            title: loadedArchive.title,
+            currentPage: initialPage + 1,
+            totalPages: pageUrls.length,
+          ),
+        );
+        _readerArchive = loadedArchive;
+
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_isActiveDocumentRequest(requestToken)) {
+            _prefetchAdjacentPages(initialPage);
+            _syncModeViewport(initialPage, animate: false);
+          }
+        });
+
+        return _ReaderDocument(
+          archive: loadedArchive,
+          pageUrls: pageUrls,
+          initialPage: initialPage,
+        );
+      }();
+    });
+
+    _pageController?.dispose();
+    _pageController = null;
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    }
+    _scheduleControlsHide();
+    _scheduleCursorHide();
   }
 
   bool _isActiveDocumentRequest(int requestToken) {
@@ -2004,6 +2148,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                                 _clearArchiveBoundaryState,
                                             onBackToLibrary:
                                                 _handleArchiveBoundaryBackToLibrary,
+                                            onPrevious:
+                                                widget.archiveList != null &&
+                                                    _currentIndex > 0
+                                                ? () => _loadArchive(
+                                                    _currentIndex - 1,
+                                                  )
+                                                : null,
+                                            onNext:
+                                                widget.archiveList != null &&
+                                                    _currentIndex <
+                                                        widget
+                                                                .archiveList!
+                                                                .length -
+                                                            1
+                                                ? () => _loadArchive(
+                                                    _currentIndex + 1,
+                                                  )
+                                                : null,
                                           ),
                                         ),
                                       ),
@@ -2053,6 +2215,8 @@ class _ArchiveBoundaryCard extends StatelessWidget {
     required this.onAddToCategory,
     required this.onDismiss,
     required this.onBackToLibrary,
+    this.onPrevious,
+    this.onNext,
   });
 
   final Archive archive;
@@ -2067,6 +2231,8 @@ class _ArchiveBoundaryCard extends StatelessWidget {
   final ValueChanged<String> onAddToCategory;
   final VoidCallback onDismiss;
   final VoidCallback onBackToLibrary;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
 
   @override
   Widget build(BuildContext context) {
@@ -2156,6 +2322,25 @@ class _ArchiveBoundaryCard extends StatelessWidget {
                           ),
                         ],
                         const SizedBox(height: 16),
+                        if (onPrevious != null || onNext != null) ...[
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              if (onPrevious != null)
+                                FilledButton(
+                                  onPressed: onPrevious,
+                                  child: const Text('Previous Archive'),
+                                ),
+                              if (onNext != null)
+                                FilledButton(
+                                  onPressed: onNext,
+                                  child: const Text('Next Archive'),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                        ],
                         Wrap(
                           spacing: 10,
                           runSpacing: 10,

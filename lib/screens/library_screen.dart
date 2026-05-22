@@ -885,7 +885,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => ReaderScreen(archive: archive)))
+        .push(
+          MaterialPageRoute(
+            builder: (_) => ReaderScreen(
+              archive: archive,
+              archiveList: List.from(_items),
+              archiveIndex: _items.indexWhere((a) => a.id == archive.id),
+            ),
+          ),
+        )
         .then((_) => _refreshOnDeck());
   }
 
@@ -1565,6 +1573,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               builder: (_) => ReaderScreen(
                 archive: archive,
                 initialPage: entry.currentPage,
+                archiveList: List.from(_items),
+                archiveIndex: _items.indexWhere((a) => a.id == archive.id),
               ),
             ),
           )
