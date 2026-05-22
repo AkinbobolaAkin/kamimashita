@@ -9,6 +9,13 @@ abstract final class AppStrings {
   static const serverUrlHint = 'https://lrr.example.local';
   static const apiKeyLabel = 'API Key';
   static const apiKeyHint = 'Raw or base64-encoded API key';
+  static const contentFolderLabel = 'Content folder';
+  static const contentFolderHint = 'Select the LANraragi content folder';
+  static const nhentaiApiKeyLabel = 'nhentai API key';
+  static const nhentaiApiKeyHint = 'Optional nhentai API key';
+  static const showApiKey = 'Show API key';
+  static const hideApiKey = 'Hide API key';
+  static const browseFolder = 'Browse';
   static const backTooltip = 'Back';
   static const cancel = 'Cancel';
   static const save = 'Save';
@@ -59,7 +66,8 @@ abstract final class AppStrings {
   static const pickingRandom = 'Picking...';
   static const pickingRandomTooltip = 'Picking random archive';
   static const onDeckTitle = 'ON DECK';
-  static const recentInProgressPlaceholder = 'Recent in-progress archives will appear here.';
+  static const recentInProgressPlaceholder =
+      'Recent in-progress archives will appear here.';
   static const noRecentInProgressArchives = 'No recent in-progress archives.';
   static const configureServerFirst = 'Configure a server first.';
   static const noMatchingRandomArchive = 'No matching archives to pick from.';

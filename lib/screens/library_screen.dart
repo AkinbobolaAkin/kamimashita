@@ -4,15 +4,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
+import '../api/kami_dl_client.dart';
 import '../api/lanraragi_client.dart';
 import '../models/archive.dart';
 import '../models/library_sort_option.dart';
+import '../providers/client_provider.dart';
 import '../providers/library_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_strings.dart';
+import '../widgets/archive_details_drawer.dart';
 import '../widgets/cover_card.dart';
+import '../widgets/download_panel.dart';
+import '../widgets/library_sidebar.dart';
+import '../widgets/nhentai_search_modal.dart';
 import '../widgets/theme.dart';
 import '../widgets/window_controls.dart';
 import 'reader_screen.dart';
@@ -86,6 +91,8 @@ class _LibraryHistoryEntry {
   );
 }
 
+enum _SettingsContextMenuAction { settings, logs }
+
 class _LibraryScreenState extends ConsumerState<LibraryScreen>
     with WindowListener {
   static const _focusRevalidateDebounce = Duration(milliseconds: 500);
@@ -98,6 +105,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   final _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   late final ProviderSubscription<Object> _libraryRefreshSubscription;
+  late final ProviderSubscription<SettingsModel> _settingsSubscription;
   Timer? _focusRevalidateTimer;
   List<Archive> _items = const [];
   List<LanraragiTagStat> _tagStats = const [];
@@ -145,6 +153,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   bool _didApplyPersistedLibraryFilters = false;
   bool _didRunInitialLibraryLoad = false;
   final List<_LibraryHistoryEntry> _libraryHistory = <_LibraryHistoryEntry>[];
+  bool _isDownloadPanelOpen = false;
 
   bool get _isDetailsOpen => _selectedArchive != null;
 
@@ -157,6 +166,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         _hideCompleted;
   }
 
+  String _formatCount(int count) {
+    if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(count % 1000 == 0 ? 0 : 1)}k';
+    }
+    return count.toString();
+  }
+
   bool get _isAtDefaultLibraryState {
     return _activeQuery.isEmpty &&
         !_hasActiveLibraryFilters &&
@@ -164,6 +180,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   LibraryState get _libraryState => ref.read(libraryStateProvider);
+
+  SettingsModel get _settings => ref.read(settingsProvider);
 
   _LibraryHistoryEntry get _currentLibraryHistoryEntry => _LibraryHistoryEntry(
     searchQuery: _activeQuery,
@@ -255,13 +273,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       previous,
       next,
     ) {
-      if (!mounted || !SettingsModel.instance.isValid) {
+      if (!mounted || !_settings.isValid) {
         return;
       }
       _reloadLibrary();
     });
+    _settingsSubscription = ref.listenManual<SettingsModel>(settingsProvider, (
+      previous,
+      next,
+    ) {
+      _onSettingsChanged(next);
+    });
     ref.read(libraryStateProvider).addListener(_handleLibraryStateChanged);
-    SettingsModel.instance.addListener(_onSettingsChanged);
     _controller.addListener(_onQueryChanged);
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -271,7 +294,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   @override
   void onWindowFocus() {
-    if (!mounted || !SettingsModel.instance.isValid) {
+    if (!mounted || !_settings.isValid) {
       return;
     }
     _focusRevalidateTimer?.cancel();
@@ -280,8 +303,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  void _onSettingsChanged() {
-    final settings = SettingsModel.instance;
+  void _onSettingsChanged([SettingsModel? updatedSettings]) {
+    final settings = updatedSettings ?? _settings;
     final nextKey = '${settings.serverUrl}|${settings.apiKey}';
     final connectionChanged = nextKey != _settingsConnectionKey;
 
@@ -346,7 +369,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _maybeRunInitialLibraryLoad() {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (_didRunInitialLibraryLoad || !settings.isLoaded) {
       return;
     }
@@ -387,7 +410,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   void _persistLibraryFilters() {
     unawaited(
-      SettingsModel.instance.updateLibraryPreferences(
+      _settings.updateLibraryPreferences(
         selectedCategoryId: _selectedCategoryId ?? '',
         sortId: _selectedSort.id,
         sortOrder: _sortOrder,
@@ -417,7 +440,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _highlightedSuggestionIndex = -1;
     });
 
-    unawaited(SettingsModel.instance.clearLibraryPreferences());
+    unawaited(_settings.clearLibraryPreferences());
     _reloadLibrary(query: '');
   }
 
@@ -428,14 +451,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
     _focusRevalidateTimer?.cancel();
     _libraryRefreshSubscription.close();
+    _settingsSubscription.close();
     ref.read(libraryStateProvider).removeListener(_handleLibraryStateChanged);
-    SettingsModel.instance.removeListener(_onSettingsChanged);
     _controller.removeListener(_onQueryChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _toggleDownloadPanel() {
+    if (_isDownloadPanelOpen) {
+      _closeDownloadPanel();
+      return;
+    }
+
+    if (_isDetailsOpen) {
+      _closeArchiveDetails();
+    }
+
+    setState(() {
+      _isDownloadPanelOpen = true;
+    });
+  }
+
+  void _closeDownloadPanel() {
+    setState(() {
+      _isDownloadPanelOpen = false;
+    });
   }
 
   void _onQueryChanged() {
@@ -463,7 +507,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _revalidateLibraryOnFocus() async {
-    if (!mounted || !SettingsModel.instance.isValid) {
+    if (!mounted || !_settings.isValid) {
       return;
     }
 
@@ -481,10 +525,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final client = LanraragiClient(
-      SettingsModel.instance.serverUrl,
-      SettingsModel.instance.apiKey,
-    );
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
 
     int? remoteArchiveCount;
     try {
@@ -518,8 +562,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     required bool showIndicator,
     required bool showErrorToast,
   }) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isBackgroundLibraryRefreshActive) {
+      return;
+    }
+
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
       return;
     }
 
@@ -530,8 +579,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         _isRefreshRevalidating = true;
       }
     });
-
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
 
     try {
       final snapshot = await _fetchLibrarySnapshot(
@@ -761,7 +808,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _updateSelectedArchiveRating(int tappedRating) async {
     final archive = _selectedArchive;
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (archive == null ||
         archive.id.trim().isEmpty ||
         !settings.isValid ||
@@ -785,11 +832,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _selectedArchiveCategoryMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveRating = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).updateArchiveMetadata(archive.id, tags: nextTagString);
+      await client.updateArchiveMetadata(archive.id, tags: nextTagString);
       if (!mounted || _selectedArchive?.id != archive.id) {
         return;
       }
@@ -827,14 +879,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
   }
 
-  void _readSelectedArchive() {
+  Future<void> _readSelectedArchive() async {
     final archive = _selectedArchive;
     if (archive == null) {
       return;
     }
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => ReaderScreen(archive: archive)))
-        .then((_) => _refreshOnDeck());
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(
+          archive: archive,
+          archiveList: List.from(_items),
+          archiveIndex: _items.indexWhere((a) => a.id == archive.id),
+        ),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    await _reloadLibraryFromReaderReturn();
+    await _refreshOnDeck();
   }
 
   Future<void> _reloadLibrary({String? query}) async {
@@ -856,8 +919,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     await _loadMore(generation: generation, fromReload: true);
   }
 
+  Future<void> _reloadLibraryFromReaderReturn() async {
+    final generation = ++_reloadGeneration;
+    setState(() {
+      _items = const [];
+      _isInitialLoading = true;
+      _isLoadingMore = false;
+      _hasMore = true;
+      _nextStart = 0;
+      _loadError = null;
+      _loadMoreError = null;
+    });
+    ref.read(libraryStateProvider).clearItems();
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    }
+    await _loadMore(generation: generation, fromReload: true);
+  }
+
   Future<void> _loadMore({int? generation, bool fromReload = false}) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -876,7 +957,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       });
     }
 
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      if (fromReload) {
+        setState(() {
+          _isInitialLoading = false;
+          _hasMore = false;
+        });
+      } else {
+        setState(() {
+          _isLoadingMore = false;
+        });
+      }
+      return;
+    }
     try {
       final page = await client.fetchArchivePage(
         filter: _activeQuery,
@@ -945,7 +1039,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _loadCategories({bool force = false}) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isLoadingCategories) {
       return;
     }
@@ -957,7 +1051,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
 
     _isLoadingCategories = true;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      _isLoadingCategories = false;
+      return;
+    }
     try {
       final categories = await client.getCategories();
       if (!mounted) {
@@ -1029,7 +1127,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   Future<void> _deleteSelectedArchive() async {
     final archive = _selectedArchive;
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (archive == null || archive.id.trim().isEmpty || !settings.isValid) {
       return;
     }
@@ -1049,7 +1147,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     final archiveId = archive.id;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isDeletingSelectedArchive = false;
+      });
+      return;
+    }
 
     try {
       await client.deleteArchive(archiveId);
@@ -1079,7 +1183,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       });
       _libraryState.setItems(nextItems, archiveCount: nextArchiveCount);
       _libraryState.setOnDeckEntries(nextOnDeckEntries);
-      await SettingsModel.instance.removeOnDeckEntry(archiveId);
+      await _settings.removeOnDeckEntry(archiveId);
       _closeArchiveDetails();
       _showStatusSnackBar('Archive deleted.', isError: false);
     } catch (error) {
@@ -1123,13 +1227,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.createCategory(
         name: result.name,
         search: result.search,
@@ -1178,13 +1286,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.updateCategory(
         categoryId: category.id,
         name: result.name,
@@ -1214,13 +1326,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      return;
+    }
+
     try {
-      final client = LanraragiClient(settings.serverUrl, settings.apiKey);
       await client.deleteCategory(category.id);
       if (!mounted) {
         return;
@@ -1250,16 +1366,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _loadSelectedArchiveCategories(String archiveId) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || archiveId.isEmpty) {
       return;
     }
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isLoadingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      final categories = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getArchiveCategories(archiveId);
+      final categories = await client.getArchiveCategories(archiveId);
       if (!mounted || _selectedArchive?.id != archiveId) {
         return;
       }
@@ -1300,7 +1421,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1314,11 +1435,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     libraryState.clearItems();
     libraryState.clearOnDeckEntries();
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).addArchiveToCategory(categoryId, archive.id);
+      await client.addArchiveToCategory(categoryId, archive.id);
       await _loadSelectedArchiveCategories(archive.id);
       if (mounted) {
         ref.invalidate(libraryProvider);
@@ -1350,7 +1476,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1361,11 +1487,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _selectedArchiveCategoryMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isUpdatingSelectedArchiveCategories = false;
+      });
+      return;
+    }
+
     try {
-      await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).removeArchiveFromCategory(categoryId, archive.id);
+      await client.removeArchiveFromCategory(categoryId, archive.id);
       await _loadSelectedArchiveCategories(archive.id);
       if (mounted) {
         ref.invalidate(libraryProvider);
@@ -1394,7 +1525,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
@@ -1439,32 +1570,39 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _openOnDeckEntry(OnDeckEntry entry) async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
+      return;
+    }
+
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
       return;
     }
 
     try {
       final archive =
           _findLoadedArchive(entry.archiveId) ??
-          await LanraragiClient(
-            settings.serverUrl,
-            settings.apiKey,
-          ).getArchive(entry.archiveId);
+          await client.getArchive(entry.archiveId);
       if (!mounted) {
         return;
       }
 
-      Navigator.of(context)
-          .push(
-            MaterialPageRoute(
-              builder: (_) => ReaderScreen(
-                archive: archive,
-                initialPage: entry.currentPage,
-              ),
-            ),
-          )
-          .then((_) => _refreshOnDeck());
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ReaderScreen(
+            archive: archive,
+            initialPage: entry.currentPage,
+            archiveList: List.from(_items),
+            archiveIndex: _items.indexWhere((a) => a.id == archive.id),
+          ),
+        ),
+      );
+      if (!mounted) {
+        return;
+      }
+      await _reloadLibraryFromReaderReturn();
+      await _refreshOnDeck();
     } catch (error) {
       if (!mounted) {
         return;
@@ -1480,9 +1618,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _applyLocalOnDeckFallback() {
-    final entries = SettingsModel.instance.onDeckEntries.toList(
-      growable: false,
-    );
+    final entries = _settings.onDeckEntries.toList(growable: false);
     setState(() {
       _sidebarOnDeckEntries = entries;
       _isLoadingOnDeck = false;
@@ -1495,13 +1631,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _refreshOnDeck() async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       return;
     }
 
     if (settings.useLocalOnDeckFallback) {
       _applyLocalOnDeckFallback();
+      return;
+    }
+
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
       return;
     }
 
@@ -1512,10 +1653,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
 
     try {
-      final archives = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getOnDeckArchives();
+      final archives = await client.getOnDeckArchives();
       if (!mounted) {
         return;
       }
@@ -1567,7 +1705,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       return;
     }
 
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid) {
       _setRandomPickMessage(AppStrings.configureServerFirst, isError: true);
       return;
@@ -1579,11 +1717,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _randomPickMessageIsError = false;
     });
 
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      setState(() {
+        _isPickingRandom = false;
+      });
+      return;
+    }
+
     try {
-      final pickedArchive = await LanraragiClient(
-        settings.serverUrl,
-        settings.apiKey,
-      ).getRandomArchive();
+      final pickedArchive = await client.getRandomArchive(
+        filter: _activeQuery.trim().isEmpty ? null : _activeQuery.trim(),
+      );
 
       if (!mounted) {
         return;
@@ -1625,7 +1770,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _ensureTagStatsLoaded() async {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     if (!settings.isValid || _isLoadingTagStats) {
       return;
     }
@@ -1637,7 +1782,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
 
     _isLoadingTagStats = true;
-    final client = LanraragiClient(settings.serverUrl, settings.apiKey);
+    final client = ref.read(lanraragiClientProvider);
+    if (client == null) {
+      _isLoadingTagStats = false;
+      return;
+    }
     try {
       final stats = await client.getTagStats();
       if (!mounted) {
@@ -1971,7 +2120,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     _reloadLibrary();
   }
 
-  List<_GroupedTagNamespace> _groupArchiveTags(Archive archive) {
+  List<ArchiveTagGroup> _groupArchiveTags(Archive archive) {
     final grouped = <String, List<String>>{};
     for (final rawTag in archive.parsedTags) {
       if (_isArchiveRatingTag(rawTag)) {
@@ -2011,7 +2160,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     return namespaces
         .map(
-          (namespace) => _GroupedTagNamespace(
+          (namespace) => ArchiveTagGroup(
             namespace: namespace,
             tags: List.unmodifiable(grouped[namespace]!),
           ),
@@ -2069,7 +2218,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (_libraryHistory.isNotEmpty) ...[
-              _LibraryHistoryBackButton(onPressed: _restorePreviousLibraryState),
+              _LibraryHistoryBackButton(
+                onPressed: _restorePreviousLibraryState,
+              ),
               const SizedBox(width: 8),
             ],
             _ToolbarMenuButton<String>(
@@ -2188,6 +2339,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 apply: () => setState(() => _hideCompleted = !_hideCompleted),
               ),
             ),
+            if (_filteredResultCount != null) ...[
+              const SizedBox(width: 16),
+              Text(
+                _formatCount(_filteredResultCount!),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: AppTheme.textMuted,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
             if (!_isAtDefaultLibraryState) ...[
               const SizedBox(width: 8),
               _ResetFiltersButton(onPressed: _resetLibraryFilters),
@@ -2302,9 +2463,62 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     );
   }
 
+  Future<void> _showSettingsContextMenu(Offset position) async {
+    final overlay = Overlay.of(context).context.findRenderObject();
+    final overlayBox = overlay is RenderBox ? overlay : null;
+    if (overlayBox == null) {
+      return;
+    }
+
+    final action = await showMenu<_SettingsContextMenuAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        overlayBox.size.width - position.dx,
+        overlayBox.size.height - position.dy,
+      ),
+      color: const Color(0xFF1A1A1A),
+      elevation: 0,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      items: const [
+        PopupMenuItem<_SettingsContextMenuAction>(
+          value: _SettingsContextMenuAction.settings,
+          height: 34,
+          padding: EdgeInsets.zero,
+          mouseCursor: SystemMouseCursors.click,
+          child: _SettingsContextMenuItem(label: 'Settings'),
+        ),
+        PopupMenuItem<_SettingsContextMenuAction>(
+          value: _SettingsContextMenuAction.logs,
+          height: 34,
+          padding: EdgeInsets.zero,
+          mouseCursor: SystemMouseCursors.click,
+          child: _SettingsContextMenuItem(label: 'View logs'),
+        ),
+      ],
+    );
+
+    if (!mounted || action == null) {
+      return;
+    }
+
+    switch (action) {
+      case _SettingsContextMenuAction.settings:
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+      case _SettingsContextMenuAction.logs:
+        await showDialog<void>(
+          context: context,
+          builder: (_) => const _DownloaderLogsDialog(),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final settings = SettingsModel.instance;
+    final settings = _settings;
     final hasClient = settings.isValid;
 
     void openSettings() {
@@ -2327,7 +2541,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.zero,
             ),
-            child: _LibrarySidebar(
+            child: LibrarySidebar(
               compact: false,
               onDeckEntries: _sidebarOnDeckEntries,
               onRandomPick: () {
@@ -2359,6 +2573,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             unawaited(_refreshVisibleDataInBackground());
           },
           isRefreshLoading: _isRefreshRevalidating,
+          onToggleDownloadPanel: _toggleDownloadPanel,
+          isDownloadPanelOpen: _isDownloadPanelOpen,
+          onOpenSettings: openSettings,
+          onOpenSettingsContextMenu: _showSettingsContextMenu,
           onOpenSidebarMenu: () => _scaffoldKey.currentState?.openDrawer(),
         ),
       ),
@@ -2373,12 +2591,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               ? 0.0
               : (useCompactSidebar ? compactSidebarWidth : fullSidebarWidth);
 
-          return Row(
+          final mainLayout = Row(
             children: [
               if (!useDrawerSidebar)
                 SizedBox(
                   width: sidebarWidth,
-                  child: _LibrarySidebar(
+                  child: LibrarySidebar(
                     compact: useCompactSidebar,
                     onDeckEntries: _sidebarOnDeckEntries,
                     onRandomPick: _pickRandomArchive,
@@ -2431,6 +2649,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         _reloadLibrary(query: '');
                       },
                       onSuggestionTap: _applySuggestion,
+                      onNhentaiSearch: _controller.text.isEmpty
+                          ? null
+                          : () {
+                              showDialog<void>(
+                                context: context,
+                                builder: (_) => NhentaiSearchModal(
+                                  initialQuery: _controller.text,
+                                  autoSearch: true,
+                                ),
+                              );
+                            },
+                      onRandomPick: _activeQuery.trim().isEmpty
+                          ? null
+                          : _pickRandomArchive,
                     );
 
                     return Stack(
@@ -2460,7 +2692,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                           bottom: 0,
                           width: drawerWidth,
                           right: _isDetailsOpen ? 0 : -drawerWidth,
-                          child: _ArchiveDetailsDrawer(
+                          child: ArchiveDetailsDrawer(
                             archive: _selectedArchive,
                             categories: _selectedArchiveCategories,
                             availableStaticCategories: _categories
@@ -2470,14 +2702,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                 _isLoadingSelectedArchiveCategories,
                             isUpdatingCategories:
                                 _isUpdatingSelectedArchiveCategories,
-                            isUpdatingRating:
-                              _isUpdatingSelectedArchiveRating,
+                            isUpdatingRating: _isUpdatingSelectedArchiveRating,
                             isDeletingArchive: _isDeletingSelectedArchive,
                             currentRating: _selectedArchive == null
-                              ? null
-                              : _archiveRatingFromTags(
-                                _selectedArchive!.parsedTags,
-                                ),
+                                ? null
+                                : _archiveRatingFromTags(
+                                    _selectedArchive!.parsedTags,
+                                  ),
                             categoryMessage: _selectedArchiveCategoryMessage,
                             categoryMessageIsError:
                                 _selectedArchiveCategoryMessageIsError,
@@ -2498,6 +2729,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                     );
                   },
                 ),
+              ),
+            ],
+          );
+
+          return Stack(
+            children: [
+              Positioned.fill(child: mainLayout),
+              DownloadPanel(
+                isOpen: _isDownloadPanelOpen,
+                onClose: _closeDownloadPanel,
               ),
             ],
           );
@@ -2592,6 +2833,8 @@ class _LibraryMainContent extends StatelessWidget {
     required this.onSearchSubmitted,
     required this.onClearSearch,
     required this.onSuggestionTap,
+    this.onNhentaiSearch,
+    this.onRandomPick,
   });
 
   final TextEditingController controller;
@@ -2605,6 +2848,8 @@ class _LibraryMainContent extends StatelessWidget {
   final ValueChanged<String> onSearchSubmitted;
   final VoidCallback onClearSearch;
   final ValueChanged<_SearchSuggestion> onSuggestionTap;
+  final VoidCallback? onNhentaiSearch;
+  final VoidCallback? onRandomPick;
 
   @override
   Widget build(BuildContext context) {
@@ -2619,6 +2864,8 @@ class _LibraryMainContent extends StatelessWidget {
             onTap: onSearchTap,
             onSubmitted: onSearchSubmitted,
             onClear: onClearSearch,
+            onNhentaiSearch: onNhentaiSearch,
+            onRandomPick: onRandomPick,
           ),
           const SizedBox(height: 8),
           toolbar,
@@ -2646,6 +2893,8 @@ class _LibrarySearchField extends StatelessWidget {
     required this.onTap,
     required this.onSubmitted,
     required this.onClear,
+    this.onNhentaiSearch,
+    this.onRandomPick,
   });
 
   final TextEditingController controller;
@@ -2654,6 +2903,8 @@ class _LibrarySearchField extends StatelessWidget {
   final VoidCallback onTap;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
+  final VoidCallback? onNhentaiSearch;
+  final VoidCallback? onRandomPick;
 
   @override
   Widget build(BuildContext context) {
@@ -2674,7 +2925,87 @@ class _LibrarySearchField extends StatelessWidget {
           ),
           suffixIcon: controller.text.isEmpty
               ? null
-              : IconButton(onPressed: onClear, icon: const Icon(Icons.close)),
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SearchBarDownloadButton(onPressed: onNhentaiSearch),
+                    _SearchBarRandomButton(onPressed: onRandomPick),
+                    IconButton(
+                      onPressed: onClear,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchBarDownloadButton extends StatefulWidget {
+  const _SearchBarDownloadButton({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  State<_SearchBarDownloadButton> createState() =>
+      _SearchBarDownloadButtonState();
+}
+
+class _SearchBarDownloadButtonState extends State<_SearchBarDownloadButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _hovered
+        ? const Color(0xFF49D7E8)
+        : const Color(0xFF49D7E8).withValues(alpha: 0.45);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 32,
+          height: 32,
+          child: Icon(Icons.download_outlined, size: 16, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchBarRandomButton extends StatefulWidget {
+  const _SearchBarRandomButton({required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  State<_SearchBarRandomButton> createState() => _SearchBarRandomButtonState();
+}
+
+class _SearchBarRandomButtonState extends State<_SearchBarRandomButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _hovered
+        ? const Color(0xFF49D7E8)
+        : const Color(0xFF49D7E8).withValues(alpha: 0.45);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 32,
+          height: 32,
+          child: Icon(Icons.casino_outlined, size: 16, color: color),
         ),
       ),
     );
@@ -3103,12 +3434,15 @@ class _CategoryFilterMenu extends StatelessWidget {
     final fixedHeight =
         36.0 +
         (staticCategories.isNotEmpty ? 22.0 + staticSectionHeight : 0.0) +
-        (staticCategories.isNotEmpty && dynamicCategories.isNotEmpty ? 9.0 : 0.0) +
+        (staticCategories.isNotEmpty && dynamicCategories.isNotEmpty
+            ? 9.0
+            : 0.0) +
         (dynamicCategories.isNotEmpty ? 22.0 : 0.0) +
         9.0 +
         36.0;
-    final dynamicSectionMaxHeight =
-        maxMenuHeight > fixedHeight ? maxMenuHeight - fixedHeight : 0.0;
+    final dynamicSectionMaxHeight = maxMenuHeight > fixedHeight
+        ? maxMenuHeight - fixedHeight
+        : 0.0;
 
     return SizedBox(
       width: width,
@@ -3143,26 +3477,26 @@ class _CategoryFilterMenu extends StatelessWidget {
               child: _CategoryMenuSectionHeader(label: 'STATIC'),
             ),
             ...staticCategories.map(
-            (category) => _CategoryFilterMenuItem(
-              width: width,
-              label: category.name,
-              selected: selectedCategoryId == category.id,
-              leadingIcon: Icons.folder_outlined,
-              onSelect: () {
-                controller.close();
-                onSelected(category.id);
-              },
-              onActionSelected: (action) {
-                controller.close();
-                switch (action) {
-                  case _CategoryContextAction.edit:
-                    onEditCategory(category);
-                  case _CategoryContextAction.delete:
-                    onDeleteCategory(category);
-                }
-              },
+              (category) => _CategoryFilterMenuItem(
+                width: width,
+                label: category.name,
+                selected: selectedCategoryId == category.id,
+                leadingIcon: Icons.folder_outlined,
+                onSelect: () {
+                  controller.close();
+                  onSelected(category.id);
+                },
+                onActionSelected: (action) {
+                  controller.close();
+                  switch (action) {
+                    case _CategoryContextAction.edit:
+                      onEditCategory(category);
+                    case _CategoryContextAction.delete:
+                      onDeleteCategory(category);
+                  }
+                },
+              ),
             ),
-          ),
           ],
           if (staticCategories.isNotEmpty && dynamicCategories.isNotEmpty)
             const Padding(
@@ -3349,10 +3683,7 @@ class _FiltersMenuButton extends StatelessWidget {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 8,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3524,7 +3855,8 @@ class _CategoryFilterMenuItemState extends State<_CategoryFilterMenuItem> {
   Widget build(BuildContext context) {
     final highlightColor =
         widget.highlightColor ?? AppTheme.crimson.withValues(alpha: 0.14);
-    final foregroundColor = widget.textColor ??
+    final foregroundColor =
+        widget.textColor ??
         (widget.selected ? const Color(0xFF49D7E8) : AppTheme.textPrimary);
 
     return MouseRegion(
@@ -3560,15 +3892,20 @@ class _CategoryFilterMenuItemState extends State<_CategoryFilterMenuItem> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: foregroundColor,
-                        fontWeight:
-                            widget.selected ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: widget.selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                       ),
                     ),
                   ),
                   if (widget.selected)
                     const Padding(
                       padding: EdgeInsets.only(right: 6),
-                      child: Icon(Icons.done, size: 14, color: Color(0xFF49D7E8)),
+                      child: Icon(
+                        Icons.done,
+                        size: 14,
+                        color: Color(0xFF49D7E8),
+                      ),
                     ),
                   if (widget.onActionSelected != null)
                     IconButton(
@@ -3607,452 +3944,174 @@ class _CategoryFilterMenuItemState extends State<_CategoryFilterMenuItem> {
   }
 }
 
-class _GroupedTagNamespace {
-  const _GroupedTagNamespace({required this.namespace, required this.tags});
+class _SettingsContextMenuItem extends StatefulWidget {
+  const _SettingsContextMenuItem({required this.label});
 
-  final String namespace;
-  final List<String> tags;
+  final String label;
+
+  @override
+  State<_SettingsContextMenuItem> createState() =>
+      _SettingsContextMenuItemState();
 }
 
-class _ArchiveDetailsDrawer extends StatelessWidget {
-  const _ArchiveDetailsDrawer({
-    required this.archive,
-    required this.categories,
-    required this.availableStaticCategories,
-    required this.isLoadingCategories,
-    required this.isUpdatingCategories,
-    required this.isUpdatingRating,
-    required this.isDeletingArchive,
-    required this.currentRating,
-    required this.categoryMessage,
-    required this.categoryMessageIsError,
-    required this.groupedTags,
-    required this.onClose,
-    required this.onRead,
-    required this.onDelete,
-    required this.onRatingSelected,
-    required this.onTagSelected,
-    required this.onAddToCategory,
-    required this.onRemoveFromCategory,
-  });
+class _SettingsContextMenuItemState extends State<_SettingsContextMenuItem> {
+  bool _hovered = false;
 
-  final Archive? archive;
-  final List<LanraragiCategory> categories;
-  final List<LanraragiCategory> availableStaticCategories;
-  final bool isLoadingCategories;
-  final bool isUpdatingCategories;
-  final bool isUpdatingRating;
-  final bool isDeletingArchive;
-  final int? currentRating;
-  final String? categoryMessage;
-  final bool categoryMessageIsError;
-  final List<_GroupedTagNamespace> groupedTags;
-  final VoidCallback onClose;
-  final VoidCallback onRead;
-  final VoidCallback onDelete;
-  final ValueChanged<int> onRatingSelected;
-  final ValueChanged<String> onTagSelected;
-  final ValueChanged<String> onAddToCategory;
-  final ValueChanged<String> onRemoveFromCategory;
-
-  String _tagLabel(String namespace, String rawTag) {
-    final separatorIndex = rawTag.indexOf(':');
-    final value = separatorIndex == -1
-        ? rawTag.trim()
-        : rawTag.substring(separatorIndex + 1).trim();
-    final formattedDate = _tryFormatTagDate(namespace, value);
-    if (formattedDate != null) {
-      return formattedDate;
-    }
-    return value;
-  }
-
-  String? _tryFormatTagDate(String namespace, String value) {
-    final normalizedNamespace = namespace.toLowerCase();
-    if (!normalizedNamespace.contains('date') &&
-        !normalizedNamespace.contains('time')) {
-      return null;
-    }
-
-    final epochValue = int.tryParse(value);
-    if (epochValue == null) {
-      return null;
-    }
-
-    final timestamp = epochValue < 1000000000000
-        ? epochValue * 1000
-        : epochValue;
-    final date = DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
-    final month = date.month.toString().padLeft(2, '0');
-    final day = date.day.toString().padLeft(2, '0');
-    return '$month/$day/${date.year}';
-  }
-
-  Future<void> _openSourceUrl(String sourceUrl) async {
-    final uri = Uri.tryParse(sourceUrl);
-    if (uri == null) {
-      return;
-    }
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Widget _buildSectionLabel(BuildContext context, String label) {
-    return Text(
-      label.replaceAll('_', ' ').toUpperCase(),
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: const Color(0xFF666666),
-        fontSize: 10,
-        fontWeight: FontWeight.w500,
-        letterSpacing: 0.18,
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        width: 130,
+        height: 34,
+        color: _hovered ? const Color(0xFF49D7E8) : const Color(0xFF1A1A1A),
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(
+          widget.label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ),
     );
   }
+}
 
-  List<LanraragiCategory> get _addableStaticCategories {
-    final existingIds = categories.map((category) => category.id).toSet();
-    return availableStaticCategories
-        .where((category) => !existingIds.contains(category.id))
-        .toList(growable: false);
+class _DownloaderLogsDialog extends StatefulWidget {
+  const _DownloaderLogsDialog();
+
+  @override
+  State<_DownloaderLogsDialog> createState() => _DownloaderLogsDialogState();
+}
+
+class _DownloaderLogsDialogState extends State<_DownloaderLogsDialog> {
+  final KamiDlClient _kamiDlClient = KamiDlClient();
+  final ScrollController _scrollController = ScrollController();
+  Timer? _pollTimer;
+  List<String> _logs = const [];
+  bool _isReachable = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshLogs());
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_refreshLogs());
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshLogs() async {
+    try {
+      final logs = await _kamiDlClient.getLogs();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _logs = logs;
+        _isReachable = true;
+      });
+      _scrollToBottom();
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isReachable = false;
+      });
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) {
+        return;
+      }
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppTheme.surface,
-      elevation: 24,
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(left: BorderSide(color: AppTheme.border, width: 0.5)),
-        ),
-        child: SafeArea(
-          left: false,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
-                child: Row(
-                  children: [
-                    const Spacer(),
-                    IconButton(
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close),
-                      tooltip: 'Close',
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: archive == null
-                    ? const SizedBox.shrink()
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            AspectRatio(
-                              aspectRatio: 2 / 3,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: ArchiveThumbnail(
-                                  archive: archive!,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            SelectableText(
-                              archive!.title,
-                              style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(color: AppTheme.textPrimary),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              archive!.pageCount == null
-                                  ? 'Unknown page count'
-                                  : '${archive!.pageCount} pages',
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: AppTheme.textSecondary),
-                            ),
-                            const SizedBox(height: 10),
-                            _ArchiveRatingRow(
-                              currentRating: currentRating,
-                              isUpdating: isUpdatingRating,
-                              onSelected: onRatingSelected,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildSectionLabel(
-                              context,
-                              AppStrings.categoriesTitle,
-                            ),
-                            const SizedBox(height: 6),
-                            if (isLoadingCategories)
-                              const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            else ...[
-                                if (categories.isEmpty)
-                                  Text(
-                                    'Not in any categories.',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: AppTheme.textSecondary,
-                                        ),
-                                  )
-                                else
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: categories
-                                        .map(
-                                          (category) => InputChip(
-                                            label: Text(category.name),
-                                            onDeleted: isUpdatingCategories
-                                                ? null
-                                                : () => onRemoveFromCategory(
-                                                    category.id,
-                                                  ),
-                                            deleteIconColor:
-                                                AppTheme.textSecondary,
-                                            backgroundColor: const Color(
-                                              0xFF2A2A2A,
-                                            ),
-                                            labelStyle: const TextStyle(
-                                              fontSize: 11,
-                                              color: AppTheme.textPrimary,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                            side: BorderSide.none,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(growable: false),
-                                  ),
-                                const SizedBox(height: 8),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF202020),
-                                    border: Border.all(
-                                      color: AppTheme.border,
-                                      width: 0.5,
-                                    ),
-                                  ),
-                                  child: LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      return _ToolbarMenuButton<String>(
-                                        width: constraints.maxWidth,
-                                        label: _addableStaticCategories.isEmpty
-                                            ? AppStrings.noStaticCategories
-                                            : AppStrings.addToCategory,
-                                        items: _addableStaticCategories
-                                            .map(
-                                              (category) =>
-                                                  _ToolbarMenuOption<String>(
-                                                    value: category.id,
-                                                    label: category.name,
-                                                  ),
-                                            )
-                                            .toList(growable: false),
-                                        itemHoverColor: const Color(0xFF49D7E8),
-                                        onSelected:
-                                            isUpdatingCategories ||
-                                                _addableStaticCategories.isEmpty
-                                            ? (_) {}
-                                            : (categoryId) {
-                                                if (categoryId != null) {
-                                                  onAddToCategory(categoryId);
-                                                }
-                                              },
-                                      );
-                                    },
-                                  ),
-                                ),
-                                if (categoryMessage != null) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    categoryMessage!,
-                                    style: Theme.of(context).textTheme.bodySmall
-                                        ?.copyWith(
-                                          color: categoryMessageIsError
-                                              ? AppTheme.crimson
-                                              : AppTheme.textSecondary,
-                                        ),
-                                  ),
-                                ],
-                              ],
-                            if (archive!.sourceUrl != null &&
-                                archive!.sourceUrl!.trim().isNotEmpty) ...[
-                              const SizedBox(height: 16),
-                              _buildSectionLabel(context, 'Source'),
-                              const SizedBox(height: 6),
-                              MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  onTap: () => _openSourceUrl(
-                                    archive!.sourceUrl!.trim(),
-                                  ),
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Text(
-                                    archive!.sourceUrl!.trim(),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: AppTheme.crimson,
-                                          decoration:
-                                              TextDecoration.underline,
-                                          decorationColor: AppTheme.crimson,
-                                        ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 16),
-                            for (final namespace in groupedTags) ...[
-                              _buildSectionLabel(
-                                context,
-                                namespace.namespace,
-                              ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: namespace.tags
-                                    .map(
-                                      (tag) => ActionChip(
-                                        onPressed: () => onTagSelected(tag),
-                                        mouseCursor: SystemMouseCursors.click,
-                                        label: Text(
-                                          _tagLabel(namespace.namespace, tag),
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppTheme.crimson,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 0,
-                                        ),
-                                        visualDensity: const VisualDensity(
-                                          horizontal: -2,
-                                          vertical: -3,
-                                        ),
-                                        materialTapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                        backgroundColor: const Color(
-                                          0xFF2A2A2A,
-                                        ),
-                                        side: BorderSide.none,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(growable: false),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            if (groupedTags.isEmpty)
-                              Text(
-                                'No tags available.',
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: AppTheme.textSecondary),
-                              ),
-                          ],
-                        ),
-                      ),
-              ),
-              if (archive != null)
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 700, maxHeight: 500),
+          child: Container(
+            color: const Color(0xFF1A1A1A),
+            child: Column(
+              children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  child: Column(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+                  child: Row(
                     children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          onPressed: isDeletingArchive ? null : onDelete,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFDA7D86),
-                            side: const BorderSide(
-                              color: Color(0xFF6A343A),
-                              width: 0.5,
+                      Text(
+                        'Logs',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
                             ),
-                          ),
-                          child: Text(
-                            isDeletingArchive ? 'Deleting...' : 'Delete',
-                          ),
-                        ),
                       ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: isDeletingArchive ? null : onRead,
-                          style: const ButtonStyle(
-                            mouseCursor: WidgetStatePropertyAll(
-                              SystemMouseCursors.click,
-                            ),
-                          ),
-                          child: const Text('Read'),
-                        ),
+                      const Spacer(),
+                      _TopBarIconButton(
+                        icon: Icons.close,
+                        onPressed: () => Navigator.of(context).pop(),
                       ),
                     ],
                   ),
                 ),
-            ],
+                const Divider(
+                  height: 1,
+                  thickness: 0.5,
+                  color: AppTheme.border,
+                ),
+                Expanded(
+                  child: !_isReachable
+                      ? Center(
+                          child: Text(
+                            'Downloader not running',
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: AppTheme.textMuted),
+                          ),
+                        )
+                      : _Scrollbarless(
+                          child: ListView.builder(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                            itemCount: _logs.length,
+                            itemBuilder: (context, index) {
+                              return Text(
+                                _logs[index],
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontFamily: 'monospace',
+                                  fontSize: 11,
+                                  height: 1.35,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ArchiveRatingRow extends StatelessWidget {
-  const _ArchiveRatingRow({
-    required this.currentRating,
-    required this.isUpdating,
-    required this.onSelected,
-  });
-
-  final int? currentRating;
-  final bool isUpdating;
-  final ValueChanged<int> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: List.generate(5, (index) {
-        final starValue = index + 1;
-        final isActive = currentRating != null && starValue <= currentRating!;
-        return IconButton(
-          onPressed: isUpdating ? null : () => onSelected(starValue),
-          tooltip: '$starValue star${starValue == 1 ? '' : 's'}',
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-          mouseCursor: isUpdating
-              ? SystemMouseCursors.basic
-              : SystemMouseCursors.click,
-          icon: Icon(
-            Icons.star,
-            size: 18,
-            color: isActive ? const Color(0xFF49D7E8) : AppTheme.textMuted,
-          ),
-        );
-      }),
     );
   }
 }
@@ -4061,11 +4120,19 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.onRefresh,
     required this.isRefreshLoading,
+    required this.onToggleDownloadPanel,
+    required this.isDownloadPanelOpen,
+    required this.onOpenSettings,
+    required this.onOpenSettingsContextMenu,
     this.onOpenSidebarMenu,
   });
 
   final VoidCallback onRefresh;
   final bool isRefreshLoading;
+  final VoidCallback onToggleDownloadPanel;
+  final bool isDownloadPanelOpen;
+  final VoidCallback onOpenSettings;
+  final ValueChanged<Offset> onOpenSettingsContextMenu;
   final VoidCallback? onOpenSidebarMenu;
 
   @override
@@ -4103,397 +4170,27 @@ class _TopBar extends StatelessWidget {
                       onPressed: onRefresh,
                     ),
                     const SizedBox(width: 8),
+                    _TopBarIconButton(
+                      icon: Icons.download_outlined,
+                      onPressed: onToggleDownloadPanel,
+                      isActive: isDownloadPanelOpen,
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onSecondaryTapUp: (details) =>
+                          onOpenSettingsContextMenu(details.globalPosition),
+                      behavior: HitTestBehavior.opaque,
+                      child: _TopBarIconButton(
+                        icon: Icons.settings,
+                        onPressed: onOpenSettings,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     const WindowControls(),
                   ],
                 ),
               );
             },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LibrarySidebar extends StatelessWidget {
-  static const _appIconAsset = 'assets/icon/app_icon.png';
-
-  const _LibrarySidebar({
-    required this.compact,
-    required this.onDeckEntries,
-    required this.onRandomPick,
-    required this.onOpenSettings,
-    required this.onOpenOnDeck,
-    required this.isPickingRandom,
-    required this.isLoadingOnDeck,
-    required this.onDeckMessage,
-    required this.onDeckMessageIsError,
-    required this.randomPickMessage,
-    required this.randomPickMessageIsError,
-  });
-
-  final bool compact;
-  final List<OnDeckEntry> onDeckEntries;
-  final VoidCallback onRandomPick;
-  final VoidCallback onOpenSettings;
-  final ValueChanged<OnDeckEntry> onOpenOnDeck;
-  final bool isPickingRandom;
-  final bool isLoadingOnDeck;
-  final String? onDeckMessage;
-  final bool onDeckMessageIsError;
-  final String? randomPickMessage;
-  final bool randomPickMessageIsError;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: Color(0xFF1A1A1A),
-        border: Border(right: BorderSide(color: AppTheme.border, width: 0.5)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: compact ? _buildCompact(context) : _buildExpanded(context),
-      ),
-    );
-  }
-
-  Widget _buildBrandIcon(double size, {double radius = 8}) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: Image.asset(
-        _appIconAsset,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-      ),
-    );
-  }
-
-  Widget _buildExpanded(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _buildBrandIcon(34),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  AppStrings.appTitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: isPickingRandom ? null : onRandomPick,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF49D7E8),
-                foregroundColor: const Color(0xFF03161A),
-                disabledBackgroundColor: const Color(0xFF2C6670),
-                disabledForegroundColor: const Color(0xFFB4DDE3),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              icon: isPickingRandom
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.casino_outlined, size: 18),
-              label: Text(
-                isPickingRandom
-                    ? AppStrings.pickingRandom
-                    : AppStrings.randomPick,
-              ),
-            ),
-          ),
-          if (randomPickMessage != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              randomPickMessage!,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: randomPickMessageIsError
-                    ? AppTheme.crimson
-                    : AppTheme.textMuted,
-              ),
-            ),
-          ],
-          const SizedBox(height: 22),
-          Expanded(
-            child: _Scrollbarless(
-              child: ListView(
-                children: [
-                  Text(
-                    AppStrings.onDeckTitle,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppTheme.textMuted,
-                      letterSpacing: 1.1,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (isLoadingOnDeck)
-                    const Align(
-                      alignment: Alignment.center,
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  else if (onDeckEntries.isEmpty)
-                    Align(
-                      alignment: Alignment.topLeft,
-                      child: Text(
-                        onDeckMessage ?? AppStrings.recentInProgressPlaceholder,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: onDeckMessageIsError
-                              ? AppTheme.crimson
-                              : AppTheme.textMuted,
-                        ),
-                      ),
-                    )
-                  else
-                    ...onDeckEntries.indexed.expand(
-                      (entry) => [
-                        if (entry.$1 > 0)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Divider(
-                              height: 1,
-                              thickness: 0.5,
-                              color: AppTheme.border,
-                            ),
-                          ),
-                        _OnDeckCoverTile(
-                          entry: entry.$2,
-                          onTap: () => onOpenOnDeck(entry.$2),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _SidebarActionTile(
-            icon: Icons.settings,
-            label: AppStrings.settingsTitle,
-            onTap: onOpenSettings,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCompact(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
-      child: Column(
-        children: [
-          _buildBrandIcon(36),
-          const SizedBox(height: 14),
-          Tooltip(
-            message: isPickingRandom
-                ? AppStrings.pickingRandomTooltip
-                : AppStrings.randomPick,
-            child: _SidebarIconButton(
-              icon: isPickingRandom
-                  ? Icons.hourglass_top
-                  : Icons.casino_outlined,
-              onTap: isPickingRandom ? null : onRandomPick,
-              accent: const Color(0xFF49D7E8),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Expanded(
-            child: _Scrollbarless(
-              child: ListView(
-                children: [
-                  if (isLoadingOnDeck)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 8),
-                      child: Align(
-                        alignment: Alignment.center,
-                        child: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                    ),
-                  for (final entry in onDeckEntries)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Tooltip(
-                        message:
-                            '${entry.title}\n${entry.currentPage} / ${entry.totalPages}',
-                        child: _CompactOnDeckThumb(
-                          entry: entry,
-                          onTap: () => onOpenOnDeck(entry),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          Tooltip(
-            message: AppStrings.settingsTitle,
-            child: _SidebarIconButton(
-              icon: Icons.settings,
-              onTap: onOpenSettings,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _OnDeckCoverTile extends StatelessWidget {
-  const _OnDeckCoverTile({required this.entry, required this.onTap});
-
-  final OnDeckEntry entry;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                height: 110,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: ArchiveThumbnail(
-                    archive: Archive(id: entry.archiveId, title: entry.title),
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                entry.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${entry.currentPage} / ${entry.totalPages}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: const Color(0xFF7ACED9),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CompactOnDeckThumb extends StatelessWidget {
-  const _CompactOnDeckThumb({required this.entry, required this.onTap});
-
-  final OnDeckEntry entry;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(8),
-        child: Ink(
-          width: 44,
-          height: 60,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppTheme.border, width: 0.5),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: ArchiveThumbnail(
-              archive: Archive(id: entry.archiveId, title: entry.title),
-              fit: BoxFit.cover,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SidebarActionTile extends StatelessWidget {
-  const _SidebarActionTile({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xFF202020),
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          child: Row(
-            children: [
-              Icon(icon, size: 18, color: AppTheme.textSecondary),
-              const SizedBox(width: 10),
-              Text(label),
-            ],
           ),
         ),
       ),
@@ -4951,44 +4648,6 @@ class _DeleteArchiveDialog extends StatelessWidget {
   }
 }
 
-class _SidebarIconButton extends StatelessWidget {
-  const _SidebarIconButton({
-    required this.icon,
-    required this.onTap,
-    this.accent,
-  });
-
-  final IconData icon;
-  final VoidCallback? onTap;
-  final Color? accent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: accent ?? const Color(0xFF202020),
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: onTap == null
-            ? SystemMouseCursors.basic
-            : SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(10),
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Icon(
-            icon,
-            size: 20,
-            color: accent == null
-                ? AppTheme.textSecondary
-                : const Color(0xFF03161A),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Scrollbarless extends StatelessWidget {
   const _Scrollbarless({required this.child});
 
@@ -5008,11 +4667,13 @@ class _TopBarIconButton extends StatefulWidget {
     required this.icon,
     required this.onPressed,
     this.isLoading = false,
+    this.isActive = false,
   });
 
   final IconData icon;
   final VoidCallback onPressed;
   final bool isLoading;
+  final bool isActive;
 
   @override
   State<_TopBarIconButton> createState() => _TopBarIconButtonState();
@@ -5043,13 +4704,14 @@ class _TopBarIconButtonState extends State<_TopBarIconButton> {
               : Icon(
                   widget.icon,
                   size: 18,
-                  color: _hovered
-                      ? AppTheme.textPrimary
-                      : AppTheme.textSecondary,
+                  color: widget.isActive
+                      ? const Color(0xFF49D7E8)
+                      : (_hovered
+                            ? AppTheme.textPrimary
+                            : AppTheme.textSecondary),
                 ),
         ),
       ),
     );
   }
 }
-

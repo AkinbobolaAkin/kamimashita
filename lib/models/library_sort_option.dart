@@ -130,10 +130,10 @@ class LibrarySortOption {
       'language' => language,
       'category' => category,
       _ => LibrarySortOption._(
-          id: normalizedNamespace,
-          label: _formatLabel(normalizedNamespace),
-          apiValue: normalizedNamespace,
-        ),
+        id: normalizedNamespace,
+        label: _formatLabel(normalizedNamespace),
+        apiValue: normalizedNamespace,
+      ),
     };
   }
 

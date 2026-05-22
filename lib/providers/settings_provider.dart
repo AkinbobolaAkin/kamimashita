@@ -1,88 +1,64 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/lanraragi_client.dart';
-import '../models/archive.dart';
+import '../models/on_deck_entry.dart';
 import '../services/settings_storage_service.dart';
 
-/// Local fallback entry for an in-progress archive.
-class OnDeckEntry {
-  /// Creates an On Deck entry.
-  const OnDeckEntry({
-    required this.archiveId,
-    required this.title,
-    required this.currentPage,
-    required this.totalPages,
-    required this.updatedAt,
-  });
+export '../models/on_deck_entry.dart';
 
-  /// Deserializes an entry from persisted JSON.
-  factory OnDeckEntry.fromJson(Map<String, dynamic> json) {
-    return OnDeckEntry(
-      archiveId: json['archiveId']?.toString() ?? '',
-      title: json['title']?.toString() ?? '',
-      currentPage: _parseInt(json['currentPage']) ?? 1,
-      totalPages: _parseInt(json['totalPages']) ?? 1,
-      updatedAt: _parseInt(json['updatedAt']) ?? 0,
-    );
-  }
+/// Provides the app settings model and notifies dependents when persisted
+/// settings or preferences change.
+final settingsProvider = NotifierProvider<SettingsModel, SettingsModel>(
+  SettingsModel.new,
+);
 
-  /// Creates an entry from an archive returned by LANraragi.
-  factory OnDeckEntry.fromArchive(Archive archive) {
-    final totalPages = archive.pageCount ?? 1;
-    final currentPage = archive.progress?.clamp(1, totalPages) ?? 1;
-    return OnDeckEntry(
-      archiveId: archive.id,
-      title: archive.title,
-      currentPage: currentPage,
-      totalPages: totalPages,
-      updatedAt: archive.lastReadTime ?? DateTime.now().millisecondsSinceEpoch,
-    );
-  }
-
-  /// Archive identifier.
-  final String archiveId;
-
-  /// Archive title.
-  final String title;
-
-  /// Last read page.
-  final int currentPage;
-
-  /// Total number of pages.
-  final int totalPages;
-
-  /// Last update timestamp in milliseconds.
-  final int updatedAt;
-
-  /// Returns whether the entry is already complete.
-  bool get isCompleted => totalPages > 0 && currentPage >= totalPages;
-
-  /// Serializes the entry for persistence.
-  Map<String, dynamic> toJson() => {
-        'archiveId': archiveId,
-        'title': title,
-        'currentPage': currentPage,
-        'totalPages': totalPages,
-        'updatedAt': updatedAt,
-      };
-
-  static int? _parseInt(Object? value) {
-    if (value is int) {
-      return value;
-    }
-    return int.tryParse(value?.toString() ?? '');
-  }
-}
+/// Shared provider container used by legacy direct settings access while UI
+/// call sites are migrated to Riverpod reads.
+final settingsProviderContainer = ProviderContainer();
 
 /// Central app settings provider backed by shared preferences and secure
 /// storage.
-class SettingsModel extends ChangeNotifier {
-  SettingsModel._internal() {
-    _load();
+class SettingsModel extends Notifier<SettingsModel> {
+  SettingsModel();
+
+  /// Temporary compatibility access for call sites that have not yet moved to
+  /// Riverpod reads.
+  static SettingsModel get instance =>
+      settingsProviderContainer.read(settingsProvider.notifier);
+
+  final List<VoidCallback> _listeners = <VoidCallback>[];
+  bool _didStartLoad = false;
+
+  @override
+  SettingsModel build() {
+    if (!_didStartLoad) {
+      _didStartLoad = true;
+      _load();
+    }
+    return this;
   }
 
-  /// Singleton instance used across the app.
-  static final SettingsModel instance = SettingsModel._internal();
+  @override
+  bool updateShouldNotify(SettingsModel previous, SettingsModel next) => true;
+
+  /// Adds a listener for legacy consumers that have not yet moved to Riverpod.
+  void addListener(VoidCallback listener) {
+    _listeners.add(listener);
+  }
+
+  /// Removes a listener registered with [addListener].
+  void removeListener(VoidCallback listener) {
+    _listeners.remove(listener);
+  }
+
+  /// Notifies Riverpod dependents and legacy listeners.
+  void notifyListeners() {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      listener();
+    }
+    state = this;
+  }
 
   /// Current LANraragi server URL.
   String serverUrl = '';
@@ -90,8 +66,11 @@ class SettingsModel extends ChangeNotifier {
   /// Current LANraragi API key.
   String apiKey = '';
 
-  /// Whether thumbnails should be cropped in the grid.
-  bool cropThumbnails = false;
+  /// Current LANraragi content folder path.
+  String contentFolderPath = '';
+
+  /// Current nhentai API key for local downloads.
+  String nhentaiApiKey = '';
 
   /// Persisted selected library category ID.
   String librarySelectedCategoryId = '';
@@ -144,14 +123,16 @@ class SettingsModel extends ChangeNotifier {
   bool get isLoaded => _isLoaded;
 
   /// Returns the LANraragi authorization header for the current API key.
-  Map<String, String> authHeader() => isValid ? LanraragiClient.authorizationHeaders(apiKey) : {};
+  Map<String, String> authHeader() =>
+      isValid ? LanraragiClient.authorizationHeaders(apiKey) : {};
 
   Future<void> _load() async {
     try {
       final data = await SettingsStorageService.instance.load();
       serverUrl = data.serverUrl;
       apiKey = data.apiKey;
-      cropThumbnails = data.cropThumbnails;
+      contentFolderPath = data.contentFolderPath;
+      nhentaiApiKey = data.nhentaiApiKey;
       librarySelectedCategoryId = data.librarySelectedCategoryId;
       librarySortId = data.librarySortId;
       librarySortOrder = data.librarySortOrder;
@@ -176,7 +157,8 @@ class SettingsModel extends ChangeNotifier {
   Future<void> update({
     String? serverUrl,
     String? apiKey,
-    bool? cropThumbnails,
+    String? contentFolderPath,
+    String? nhentaiApiKey,
   }) async {
     if (serverUrl != null) {
       this.serverUrl = serverUrl.trim().replaceAll(RegExp(r',[\s]*$'), '');
@@ -184,15 +166,18 @@ class SettingsModel extends ChangeNotifier {
     if (apiKey != null) {
       this.apiKey = apiKey.trim();
     }
-    if (cropThumbnails != null) {
-      this.cropThumbnails = cropThumbnails;
+    if (contentFolderPath != null) {
+      this.contentFolderPath = contentFolderPath.trim();
     }
-
+    if (nhentaiApiKey != null) {
+      this.nhentaiApiKey = nhentaiApiKey.trim();
+    }
     notifyListeners();
     await SettingsStorageService.instance.saveConnection(
       serverUrl: this.serverUrl,
       apiKey: this.apiKey,
-      cropThumbnails: this.cropThumbnails,
+      contentFolderPath: this.contentFolderPath,
+      nhentaiApiKey: this.nhentaiApiKey,
     );
   }
 
@@ -383,7 +368,8 @@ class SettingsModel extends ChangeNotifier {
   Future<void> clear() async {
     serverUrl = '';
     apiKey = '';
-    cropThumbnails = false;
+    contentFolderPath = '';
+    nhentaiApiKey = '';
     librarySelectedCategoryId = '';
     librarySortId = 'title';
     librarySortOrder = 'asc';

@@ -39,12 +39,12 @@ dependencies:
   dio: any
   flutter_riverpod: any
   riverpod_annotation: any
-  go_router: any
   cached_network_image: any
   flutter_cache_manager: any
   window_manager: any
   shared_preferences: any
   flutter_secure_storage: ^9.2.4
+  file_picker: any
   url_launcher: any
 
 dev_dependencies:
