@@ -226,6 +226,12 @@ The library load flow is:
 5. Mirror results into `LibraryState`.
 6. Prefetch the first few thumbnails on desktop.
 
+When `ReaderScreen` closes and control returns to `LibraryScreen`, the
+`Navigator.push` await completes. At that point `_items` is cleared, pagination
+is reset (`_nextStart`, `_hasMore`), the scroll controller jumps to the top, and
+a fresh load from page 1 is triggered. This replaces any stale list state
+without requiring a result object from the reader.
+
 When the desktop window regains focus, the screen debounces revalidation, checks
 `getArchiveCount()`, and only background-refreshes visible data when the server
 count changed.
