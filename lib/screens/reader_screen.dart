@@ -1365,7 +1365,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     final navigator = Navigator.of(context);
     if (navigator.canPop()) {
-      navigator.pop();
+      Navigator.pop(context);
       return;
     }
 

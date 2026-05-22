@@ -879,22 +879,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
   }
 
-  void _readSelectedArchive() {
+  Future<void> _readSelectedArchive() async {
     final archive = _selectedArchive;
     if (archive == null) {
       return;
     }
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute(
-            builder: (_) => ReaderScreen(
-              archive: archive,
-              archiveList: List.from(_items),
-              archiveIndex: _items.indexWhere((a) => a.id == archive.id),
-            ),
-          ),
-        )
-        .then((_) => _refreshOnDeck());
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(
+          archive: archive,
+          archiveList: List.from(_items),
+          archiveIndex: _items.indexWhere((a) => a.id == archive.id),
+        ),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    await _reloadLibraryFromReaderReturn();
+    await _refreshOnDeck();
   }
 
   Future<void> _reloadLibrary({String? query}) async {
@@ -913,6 +916,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       _loadMoreError = null;
     });
     ref.read(libraryStateProvider).clearItems();
+    await _loadMore(generation: generation, fromReload: true);
+  }
+
+  Future<void> _reloadLibraryFromReaderReturn() async {
+    final generation = ++_reloadGeneration;
+    setState(() {
+      _items = const [];
+      _isInitialLoading = true;
+      _isLoadingMore = false;
+      _hasMore = true;
+      _nextStart = 0;
+      _loadError = null;
+      _loadMoreError = null;
+    });
+    ref.read(libraryStateProvider).clearItems();
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    }
     await _loadMore(generation: generation, fromReload: true);
   }
 
@@ -1567,18 +1588,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         return;
       }
 
-      Navigator.of(context)
-          .push(
-            MaterialPageRoute(
-              builder: (_) => ReaderScreen(
-                archive: archive,
-                initialPage: entry.currentPage,
-                archiveList: List.from(_items),
-                archiveIndex: _items.indexWhere((a) => a.id == archive.id),
-              ),
-            ),
-          )
-          .then((_) => _refreshOnDeck());
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ReaderScreen(
+            archive: archive,
+            initialPage: entry.currentPage,
+            archiveList: List.from(_items),
+            archiveIndex: _items.indexWhere((a) => a.id == archive.id),
+          ),
+        ),
+      );
+      if (!mounted) {
+        return;
+      }
+      await _reloadLibraryFromReaderReturn();
+      await _refreshOnDeck();
     } catch (error) {
       if (!mounted) {
         return;
